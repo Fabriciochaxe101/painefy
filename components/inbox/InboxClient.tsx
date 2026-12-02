@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Community, MessageAttachment, OutboxItem } from "@/lib/types/database";
+import type {
+  Channel,
+  Community,
+  MessageAttachment,
+  OutboxItem,
+} from "@/lib/types/database";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/Toast";
@@ -412,12 +417,86 @@ export function InboxClient({
           );
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "channels" },
+        (payload) => {
+          const inserted = payload.new as Channel;
+          if (!commIds.includes(inserted.community_id)) return;
+          setChannels((prev) => {
+            if (prev.some((ch) => ch.id === inserted.id)) return prev;
+            return [
+              {
+                ...inserted,
+                lastMessageAuthor: null,
+                lastMessagePreview: null,
+                lastActivityAt: new Date().toISOString(),
+                unreadCount: 0,
+              },
+              ...prev,
+            ];
+          });
+          setSelectedChannelId((cur) => cur ?? inserted.id);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "channels" },
+        (payload) => {
+          const updated = payload.new as Channel;
+          if (!commIds.includes(updated.community_id)) return;
+          setChannels((prev) =>
+            prev.map((ch) =>
+              ch.id === updated.id ? { ...ch, ...updated } : ch
+            )
+          );
+        }
+      )
       .subscribe();
 
     return () => {
       void supabase.removeChannel(listSub);
     };
   }, [commIdsKey, supabase]);
+
+  // Quando ainda não existe nenhuma conversa carregada (ex.: bot Telegram recém-conectado),
+  // verifica periodicamente a chegada do primeiro canal/mensagem mesmo sem Realtime ativo.
+  useEffect(() => {
+    if (channels.length > 0) return;
+    const commIds = commIdsKey ? commIdsKey.split(",") : [];
+    if (commIds.length === 0) return;
+
+    let active = true;
+    const pollFirstChannels = async () => {
+      if (!active || document.visibilityState === "hidden") return;
+      const { data: freshChannels } = await supabase
+        .from("channels")
+        .select("*")
+        .in("community_id", commIds)
+        .order("name", { ascending: true });
+
+      if (!active || !freshChannels || freshChannels.length === 0) return;
+      const mapped: InboxChannelListItem[] = (freshChannels as Channel[]).map(
+        (ch) => ({
+          ...ch,
+          lastMessageAuthor: null,
+          lastMessagePreview: null,
+          lastActivityAt: new Date().toISOString(),
+          unreadCount: 0,
+        })
+      );
+      setChannels((prev) => (prev.length === 0 ? mapped : prev));
+      setSelectedChannelId((cur) => cur ?? mapped[0]?.id ?? null);
+    };
+
+    const timer = setInterval(() => {
+      void pollFirstChannels();
+    }, 4_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [channels.length, commIdsKey, supabase]);
 
   // Fallback automático de sincronização via API caso o WebSocket Realtime não esteja ativo ou perca eventos
   useEffect(() => {

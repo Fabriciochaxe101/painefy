@@ -91,6 +91,8 @@ export async function POST(
       return NextResponse.json({
         bot_status: health.bot_status,
         health_issues: health.health_issues,
+        channelCount: health.channelCount,
+        diagnosticMessage: health.diagnosticMessage,
       });
     } catch (err) {
       await admin

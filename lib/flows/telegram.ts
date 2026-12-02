@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   getTelegramBotForCommunity,
   parseTelegramChannelRef,
+  parseTelegramNumericMessageId,
   withTelegramRetry,
 } from "@/lib/adapters/telegram";
 import { timingSafeEqualStr } from "@/lib/security/crypto";
@@ -542,6 +543,7 @@ export async function maybeSendTelegramGroupFlowTrigger(
   const { chatId, threadId } = parseTelegramChannelRef(input.chatExternalId);
   const bot = await getTelegramBotForCommunity(admin, community.id);
 
+  const flowReplyNumId = parseTelegramNumericMessageId(input.messageExternalId);
   await withTelegramRetry(
     () =>
       bot.api.sendMessage(
@@ -549,7 +551,9 @@ export async function maybeSendTelegramGroupFlowTrigger(
         `Para proteger seus dados, este atendimento continua no privado com o bot:`,
         {
           ...(threadId ? { message_thread_id: threadId } : {}),
-          reply_parameters: { message_id: Number(input.messageExternalId) },
+          ...(flowReplyNumId !== undefined
+            ? { reply_parameters: { message_id: flowReplyNumId } }
+            : {}),
           reply_markup: kb,
         }
       ),

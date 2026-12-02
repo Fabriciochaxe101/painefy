@@ -316,9 +316,38 @@ export function ConversationList({
             <p className="text-sm font-medium text-text-primary">
               Nenhuma conversa encontrada
             </p>
-            <p className="mt-1 text-xs text-text-secondary">
-              Ajuste os filtros ou aguarde novas mensagens nos seus canais.
-            </p>
+            {!searchQuery.trim() &&
+            (filter === "all" || filter === "telegram") &&
+            communities.some((c) => c.platform === "telegram") ? (
+              <div className="mt-1.5 space-y-2 text-xs text-text-secondary">
+                <p>
+                  O Telegram não envia histórico anterior à conexão. Para abrir a
+                  conversa de{" "}
+                  <strong className="text-text-primary">
+                    {communities
+                      .filter((c) => c.platform === "telegram")
+                      .map((c) => c.name)
+                      .join(", ")}
+                  </strong>
+                  , envie uma nova mensagem no grupo, canal ou privado do bot.
+                </p>
+                <p>
+                  Se for grupo, garanta que o bot está dentro do grupo e com
+                  Privacy Mode desativado (`/setprivacy` → Disable no
+                  @BotFather).{" "}
+                  <Link
+                    href={ROUTES.comunidades}
+                    className="font-medium text-accent hover:underline"
+                  >
+                    Ver diagnóstico
+                  </Link>
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-text-secondary">
+                Ajuste os filtros ou aguarde novas mensagens nos seus canais.
+              </p>
+            )}
           </div>
         ) : (
           <div className="space-y-3">

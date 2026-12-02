@@ -11,11 +11,13 @@ import {
 } from "@/lib/automations/telegram";
 import { emitEvent } from "@/lib/events";
 import {
+  formatTelegramExternalMessageId,
   getTelegramBotForCommunity,
   hydrateTelegramMessageMedia,
   inspectTelegramCommunityHealth,
   normalizeTelegramMessage,
   parseTelegramChannelRef,
+  parseTelegramNumericMessageId,
   withTelegramRetry,
   type TelegramUpdateMessage,
 } from "@/lib/adapters/telegram";
@@ -55,6 +57,7 @@ const telegramMessageSchema = z
   .object({
     message_id: z.number(),
     message_thread_id: z.number().optional(),
+    is_topic_message: z.boolean().optional(),
     date: z.number(),
     edit_date: z.number().optional(),
     text: z.string().optional(),
@@ -62,6 +65,7 @@ const telegramMessageSchema = z
     migrate_to_chat_id: z.number().optional(),
     migrate_from_chat_id: z.number().optional(),
     from: telegramUserSchema.optional(),
+    sender_chat: telegramChatSchema.optional(),
     chat: telegramChatSchema,
     reply_to_message: z
       .object({
@@ -148,6 +152,7 @@ const telegramUpdateSchema = z
     message: telegramMessageSchema.optional(),
     edited_message: telegramMessageSchema.optional(),
     channel_post: telegramMessageSchema.optional(),
+    edited_channel_post: telegramMessageSchema.optional(),
     chat_member: z
       .object({
         chat: telegramChatSchema,
@@ -474,16 +479,17 @@ export async function POST(
       return NextResponse.json({ ok: true });
     }
 
-    // 3. Mensagens (novas ou editadas) e migração de grupo -> supergrupo
+    // 3. Mensagens (novas ou editadas, inclusive channel_post e edited_channel_post) e migração de grupo -> supergrupo
     const isEdited = Boolean(
       !parsedUpdate.data.message &&
         !parsedUpdate.data.channel_post &&
-        parsedUpdate.data.edited_message
+        (parsedUpdate.data.edited_message || parsedUpdate.data.edited_channel_post)
     );
     const rawMsg =
       parsedUpdate.data.message ??
       parsedUpdate.data.channel_post ??
-      parsedUpdate.data.edited_message;
+      parsedUpdate.data.edited_message ??
+      parsedUpdate.data.edited_channel_post;
 
     if (!rawMsg) {
       await admin
@@ -636,6 +642,9 @@ export async function POST(
     // Executa comando automático caso tenha dado match
     if (ingestResult.matchedCommand) {
       const bot = await getTelegramBotForCommunity(admin, community.id);
+      const replyNumId = parseTelegramNumericMessageId(
+        normalized.externalMessageId
+      );
       const sent = await withTelegramRetry(
         () =>
           bot.api.sendMessage(
@@ -645,9 +654,9 @@ export async function POST(
               ...(replyTarget.threadId
                 ? { message_thread_id: replyTarget.threadId }
                 : {}),
-              reply_parameters: {
-                message_id: Number(normalized.externalMessageId),
-              },
+              ...(replyNumId !== undefined
+                ? { reply_parameters: { message_id: replyNumId } }
+                : {}),
             }
           ),
         {
@@ -660,6 +669,11 @@ export async function POST(
         cmd_id: ingestResult.matchedCommand.id,
       });
 
+      const cmdOutExtId = formatTelegramExternalMessageId(
+        replyTarget.chatId,
+        sent.message_id
+      );
+
       const { data: replySaved } = await admin
         .from("messages")
         .upsert(
@@ -667,7 +681,7 @@ export async function POST(
             community_id: community.id,
             channel_id: ingestResult.channelId,
             identity_id: null,
-            external_message_id: String(sent.message_id),
+            external_message_id: cmdOutExtId,
             thread_external_id: replyTarget.threadId
               ? String(replyTarget.threadId)
               : null,
@@ -745,15 +759,18 @@ export async function POST(
 
         if (aiResult.faqAnswer) {
           const bot = await getTelegramBotForCommunity(admin, community.id);
+          const faqReplyNumId = parseTelegramNumericMessageId(
+            normalized.externalMessageId
+          );
           const sentFaq = await withTelegramRetry(
             () =>
               bot.api.sendMessage(replyTarget.chatId, aiResult.faqAnswer!, {
                 ...(replyTarget.threadId
                   ? { message_thread_id: replyTarget.threadId }
                   : {}),
-                reply_parameters: {
-                  message_id: Number(normalized.externalMessageId),
-                },
+                ...(faqReplyNumId !== undefined
+                  ? { reply_parameters: { message_id: faqReplyNumId } }
+                  : {}),
               }),
             {
               rateLimitKey: replyTarget.chatId,
@@ -766,7 +783,10 @@ export async function POST(
               community_id: community.id,
               channel_id: ingestResult.channelId,
               identity_id: null,
-              external_message_id: String(sentFaq.message_id),
+              external_message_id: formatTelegramExternalMessageId(
+                replyTarget.chatId,
+                sentFaq.message_id
+              ),
               thread_external_id: replyTarget.threadId
                 ? String(replyTarget.threadId)
                 : null,

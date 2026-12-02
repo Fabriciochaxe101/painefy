@@ -132,6 +132,7 @@ export function CommunitiesClient({
         bot_status?: Community["bot_status"];
         channelCount?: number;
         health_issues?: HealthIssue[];
+        diagnosticMessage?: string;
         warning?: string;
         error?: string;
       };
@@ -156,7 +157,10 @@ export function CommunitiesClient({
       toast({
         type: data.warning ? "info" : "success",
         title: data.warning ? "Atenção na sincronização" : "Comunidade sincronizada",
-        description: data.warning ?? `${comm.name} atualizada com sucesso.`,
+        description:
+          data.warning ??
+          data.diagnosticMessage ??
+          `${comm.name} atualizada com sucesso.`,
       });
     } catch (err) {
       toast({
@@ -309,11 +313,20 @@ export function CommunitiesClient({
                         ? "canal sincronizado"
                         : "canais sincronizados"}
                     </span>
-                    {comm.last_event_at && (
+                    {comm.last_event_at ? (
                       <span className="mt-0.5 text-[11px] opacity-80">
                         Último evento:{" "}
                         {new Date(comm.last_event_at).toLocaleString("pt-BR")}
                       </span>
+                    ) : (
+                      comm.platform === "telegram" &&
+                      comm.channelCount === 0 &&
+                      comm.bot_status === "online" && (
+                        <span className="mt-0.5 text-[11px] opacity-80">
+                          Webhook ativo · aguardando 1ª mensagem (Telegram não
+                          importa histórico antigo)
+                        </span>
+                      )
                     )}
                   </div>
 
