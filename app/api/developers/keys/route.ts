@@ -6,7 +6,10 @@ import {
   verifyWorkspacePermission,
 } from "@/lib/workspaces/server";
 import { extractRequestIp, recordAuditLog } from "@/lib/audit";
-import { enforcePlanQuota } from "@/lib/billing/saas";
+import {
+  enforcePlanQuota,
+  getWorkspaceSubscriptionSummary,
+} from "@/lib/billing/saas";
 import { API_KEY_SCOPES, generateApiKey } from "@/lib/api/auth";
 import { encryptSecret } from "@/lib/security/crypto";
 
@@ -55,7 +58,7 @@ export async function GET() {
   }
 
   const admin = createAdminClient();
-  const [keysWithCopyRes, { data: auditLogs }] = await Promise.all([
+  const [keysWithCopyRes, { data: auditLogs }, subSummary] = await Promise.all([
     admin
       .from("api_keys")
       .select(
@@ -69,6 +72,7 @@ export async function GET() {
       .eq("workspace_id", ctx.workspace.id)
       .order("created_at", { ascending: false })
       .limit(40),
+    getWorkspaceSubscriptionSummary(admin, ctx.workspace.id),
   ]);
 
   let keysRows: Array<Record<string, unknown>> = [];
@@ -103,6 +107,8 @@ export async function GET() {
   return NextResponse.json({
     keys: keysRows,
     auditLogs: auditLogs ?? [],
+    mcpEnabled: subSummary.effectivePlan.features.mcp,
+    planName: subSummary.effectivePlan.name,
   });
 }
 
@@ -148,6 +154,15 @@ export async function POST(request: Request) {
   const quota = await enforcePlanQuota(admin, ctx.workspace.id, "api_key");
   if (!quota.allowed) {
     return NextResponse.json({ error: quota.error }, { status: 403 });
+  }
+
+  if (parsed.data.trusted && !quota.summary.effectivePlan.features.mcp) {
+    return NextResponse.json(
+      {
+        error: `O servidor MCP e chaves confiáveis (MCP) só estão liberados nos planos Criador ou Pro (plano atual: ${quota.summary.effectivePlan.name}).`,
+      },
+      { status: 403 }
+    );
   }
 
   let encryptedKey: string | null = null;

@@ -1,8 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, KeyRound, Loader2, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import Link from "next/link";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Lock,
+  Plus,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
 import { API_KEY_SCOPES, type ApiKeyScope } from "@/lib/events/constants";
+import { ROUTES } from "@/lib/routes";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -51,6 +62,8 @@ export function DevelopersClient() {
 
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<McpAuditRow[]>([]);
+  const [mcpEnabled, setMcpEnabled] = useState(false);
+  const [planName, setPlanName] = useState("Grátis");
   const [loading, setLoading] = useState(true);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -78,11 +91,15 @@ export function DevelopersClient() {
       const data = (await res.json()) as {
         keys?: ApiKeyRow[];
         auditLogs?: McpAuditRow[];
+        mcpEnabled?: boolean;
+        planName?: string;
         error?: string;
       };
       if (!res.ok) throw new Error(data.error || "Erro ao carregar chaves.");
       setKeys(data.keys ?? []);
       setAuditLogs(data.auditLogs ?? []);
+      setMcpEnabled(Boolean(data.mcpEnabled));
+      if (data.planName) setPlanName(data.planName);
     } catch (err) {
       toast({
         type: "error",
@@ -119,7 +136,11 @@ export function DevelopersClient() {
       const res = await fetch("/api/developers/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, scopes: selectedScopes, trusted }),
+        body: JSON.stringify({
+          name,
+          scopes: selectedScopes,
+          trusted: mcpEnabled ? trusted : false,
+        }),
       });
       const data = (await res.json()) as {
         key?: ApiKeyRow;
@@ -361,20 +382,48 @@ export function DevelopersClient() {
 
       {/* Guia de conexão MCP */}
       <Card padding="lg" className="space-y-4">
-        <div>
-          <h2 className="text-lg font-medium text-text-primary">
-            Conectar via MCP (Claude Desktop / Cursor)
-          </h2>
-          <p className="mt-1 text-sm text-text-secondary">
-            O servidor Streamable HTTP está ativo em{" "}
-            <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">
-              /api/mcp
-            </code>{" "}
-            com 19 ferramentas de leitura, comandos, resumo, moderação protegida e Montador de Servidor (planos propostos via MCP sempre passam por aprovação humana antes de aplicar).
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-medium text-text-primary">
+                Conectar via MCP (Claude Desktop / Cursor)
+              </h2>
+              {!mcpEnabled && (
+                <Badge variant="warning">Criador ou Pro</Badge>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-text-secondary">
+              O servidor Streamable HTTP em{" "}
+              <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">
+                /api/mcp
+              </code>{" "}
+              disponibiliza 19 ferramentas de leitura, comandos, resumo, moderação protegida e Montador de Servidor (planos propostos via MCP sempre passam por aprovação humana antes de aplicar).
+            </p>
+          </div>
         </div>
 
-        <pre className="overflow-x-auto rounded-2xl border border-border-default bg-surface p-4 text-xs text-text-primary">
+        {!mcpEnabled ? (
+          <div className="flex flex-col gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+              <div className="space-y-1 text-sm">
+                <p className="font-medium text-text-primary">
+                  Esta funcionalidade só está liberada nos planos Criador ou Pro
+                </p>
+                <p className="text-xs text-text-secondary">
+                  Seu plano atual é <strong>{planName}</strong>. Suas chaves de API funcionam normalmente na API REST (<code>/api/v1/*</code>), mas conexões no servidor MCP (<code>/api/mcp</code>) exigem upgrade de plano.
+                </p>
+              </div>
+            </div>
+            <Link href={ROUTES.configuracoesPlano} className="shrink-0">
+              <Button variant="primary" size="sm">
+                Ver planos e fazer upgrade
+              </Button>
+            </Link>
+          </div>
+        ) : (
+          <>
+            <pre className="overflow-x-auto rounded-2xl border border-border-default bg-surface p-4 text-xs text-text-primary">
 {`{
   "mcpServers": {
     "painefy": {
@@ -385,19 +434,21 @@ export function DevelopersClient() {
     }
   }
 }`}
-        </pre>
+            </pre>
 
-        <div className="grid gap-2 text-xs text-text-secondary sm:grid-cols-3">
-          <div className="rounded-2xl border border-border-default bg-surface p-3">
-            “Resuma o que rolou hoje no Discord e veja se há reclamações.”
-          </div>
-          <div className="rounded-2xl border border-border-default bg-surface p-3">
-            “Crie um comando !regras informando os links principais do servidor.”
-          </div>
-          <div className="rounded-2xl border border-border-default bg-surface p-3">
-            “Busque mensagens sobre suporte e me liste quem pediu ajuda.”
-          </div>
-        </div>
+            <div className="grid gap-2 text-xs text-text-secondary sm:grid-cols-3">
+              <div className="rounded-2xl border border-border-default bg-surface p-3">
+                “Resuma o que rolou hoje no Discord e veja se há reclamações.”
+              </div>
+              <div className="rounded-2xl border border-border-default bg-surface p-3">
+                “Crie um comando !regras informando os links principais do servidor.”
+              </div>
+              <div className="rounded-2xl border border-border-default bg-surface p-3">
+                “Busque mensagens sobre suporte e me liste quem pediu ajuda.”
+              </div>
+            </div>
+          </>
+        )}
       </Card>
 
       {auditLogs.length > 0 && (
@@ -479,16 +530,30 @@ export function DevelopersClient() {
             </div>
           </div>
 
-          <label className="flex items-start gap-2.5 rounded-2xl border border-border-default bg-surface px-4 py-3 text-xs text-text-primary cursor-pointer">
+          <label
+            className={
+              mcpEnabled
+                ? "flex items-start gap-2.5 rounded-2xl border border-border-default bg-surface px-4 py-3 text-xs text-text-primary cursor-pointer"
+                : "flex items-start gap-2.5 rounded-2xl border border-border-default bg-surface/60 px-4 py-3 text-xs text-text-secondary opacity-75 cursor-not-allowed"
+            }
+          >
             <input
               type="checkbox"
-              checked={trusted}
+              checked={mcpEnabled ? trusted : false}
+              disabled={!mcpEnabled}
               onChange={(e) => setTrusted(e.target.checked)}
               className="mt-0.5 h-4 w-4 accent-accent"
             />
             <span>
-              <strong className="font-medium">Chave confiável (MCP)</strong>:
-              permite executar <code>send_message</code> e{" "}
+              <strong className="font-medium text-text-primary">
+                Chave confiável (MCP)
+              </strong>
+              {!mcpEnabled && (
+                <span className="ml-1.5 font-medium text-warning">
+                  (Disponível apenas nos planos Criador ou Pro)
+                </span>
+              )}
+              : permite executar <code>send_message</code> e{" "}
               <code>mute_member</code> sem esperar aprovação em{" "}
               <code>/aprovacoes</code>. Banimento e exclusão sempre exigem
               confirmação humana.
