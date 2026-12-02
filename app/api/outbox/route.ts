@@ -41,6 +41,7 @@ const outboxRequestSchema = z.discriminatedUnion("kind", [
       .optional()
       .default([]),
     replyToId: z.string().uuid().optional().nullable(),
+    clientMessageId: z.string().trim().min(1).max(80).optional(),
   }),
   z.object({
     kind: z.literal("delete"),
@@ -180,6 +181,9 @@ export async function POST(request: Request) {
     }
 
     payload.content = data.content;
+    if (data.clientMessageId) {
+      payload.client_message_id = data.clientMessageId;
+    }
     if (hasAttachments) {
       payload.attachments = data.attachments;
     }
@@ -407,12 +411,19 @@ export async function POST(request: Request) {
     }
 
     const nextStatus = result.success ? "sent" : "failed";
+    const savedMsgId =
+      result.savedMessage && typeof result.savedMessage.id === "string"
+        ? result.savedMessage.id
+        : null;
     const { data: updatedOutbox } = await admin
       .from("outbox")
       .update({
         status: nextStatus,
         locked_at: null,
         error: result.error ?? null,
+        ...(savedMsgId
+          ? { payload: { ...payload, saved_message_id: savedMsgId } }
+          : {}),
       })
       .eq("id", outboxItem.id)
       .select("*")
@@ -428,8 +439,22 @@ export async function POST(request: Request) {
       );
     }
 
+    const resolvedOutbox = updatedOutbox ?? outboxItem;
+    const enrichedMessage = result.savedMessage
+      ? {
+          ...result.savedMessage,
+          outboxId: resolvedOutbox.id,
+          ...(typeof payload.client_message_id === "string"
+            ? { clientMessageId: payload.client_message_id }
+            : {}),
+        }
+      : null;
+
     return NextResponse.json(
-      { outbox: updatedOutbox ?? outboxItem },
+      {
+        outbox: resolvedOutbox,
+        message: enrichedMessage,
+      },
       { status: 201 }
     );
   }
@@ -452,12 +477,20 @@ export async function POST(request: Request) {
     });
 
     if (discordResult.ok) {
+      const savedDiscordId =
+        discordResult.savedMessage &&
+        typeof discordResult.savedMessage.id === "string"
+          ? discordResult.savedMessage.id
+          : null;
       const { data: updatedOutbox } = await admin
         .from("outbox")
         .update({
           status: "sent",
           locked_at: null,
           error: null,
+          ...(savedDiscordId
+            ? { payload: { ...payload, saved_message_id: savedDiscordId } }
+            : {}),
         })
         .eq("id", outboxItem.id)
         .select("*")
@@ -476,10 +509,21 @@ export async function POST(request: Request) {
         }),
       ]);
 
+      const resolvedOutbox = updatedOutbox ?? outboxItem;
+      const enrichedDiscordMessage = discordResult.savedMessage
+        ? {
+            ...discordResult.savedMessage,
+            outboxId: resolvedOutbox.id,
+            ...(typeof payload.client_message_id === "string"
+              ? { clientMessageId: payload.client_message_id }
+              : {}),
+          }
+        : null;
+
       return NextResponse.json(
         {
-          outbox: updatedOutbox ?? outboxItem,
-          message: discordResult.savedMessage ?? null,
+          outbox: resolvedOutbox,
+          message: enrichedDiscordMessage,
         },
         { status: 201 }
       );

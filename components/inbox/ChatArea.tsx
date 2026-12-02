@@ -156,6 +156,7 @@ export function ChatArea({
   const prevChannelIdRef = useRef<string | null>(null);
   const prevLengthRef = useRef(0);
   const loadingOlderRef = useRef(false);
+  const submittingRef = useRef(false);
 
   const maxChars = selectedCommunity?.platform === "telegram" ? 4096 : 2000;
   const charWarnThreshold =
@@ -392,6 +393,7 @@ export function ChatArea({
   }
 
   async function submitComposer() {
+    if (submittingRef.current) return;
     const text = composerText.trim();
     if (
       (!text && readyAttachments.length === 0) ||
@@ -410,6 +412,7 @@ export function ChatArea({
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSending(true);
       const replyId = replyTo?.id ?? null;
@@ -425,6 +428,7 @@ export function ChatArea({
       });
       await onSendMessage(text, replyId, attachmentsToSend);
     } finally {
+      submittingRef.current = false;
       setSending(false);
       textareaRef.current?.focus();
     }

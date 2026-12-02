@@ -30,6 +30,7 @@ export interface NormalizedInboundMessage {
 export interface OutboxExecutionResult {
   success: boolean;
   externalMessageId?: string;
+  savedMessage?: Record<string, unknown> | null;
   retryAfterSec?: number;
   error?: string;
 }

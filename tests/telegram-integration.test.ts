@@ -143,7 +143,7 @@ test("Telegram: validação de segredo de webhook, isolamento por workspace, ded
     "utf8"
   );
   assert.match(inboxClient, /table:\s*"channels"/);
-  assert.match(inboxClient, /pollFirstChannels/);
+  assert.match(inboxClient, /syncNow/);
 
   const outboxRoute = fs.readFileSync(
     path.join(process.cwd(), "app/api/outbox/route.ts"),

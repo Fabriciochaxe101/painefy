@@ -696,6 +696,7 @@ export async function executeTelegramOutbox(
       }
 
       let savedMsgId: string | null = null;
+      let savedMessage: Record<string, unknown> | null = null;
       if (item.channel_id) {
         const { data: savedMsg } = await admin
           .from("messages")
@@ -722,9 +723,14 @@ export async function executeTelegramOutbox(
             },
             { onConflict: "community_id,external_message_id" }
           )
-          .select("id")
+          .select(
+            "id, community_id, channel_id, identity_id, external_message_id, content, attachments, embeds, direction, reply_to, created_at, edited_at, deleted_at"
+          )
           .single();
         savedMsgId = savedMsg?.id ?? null;
+        if (savedMsg) {
+          savedMessage = { ...savedMsg, identities: null };
+        }
       }
 
       if (workspaceId) {
@@ -743,7 +749,11 @@ export async function executeTelegramOutbox(
         });
       }
 
-      return { success: true, externalMessageId: String(sent.message_id) };
+      return {
+        success: true,
+        externalMessageId: String(sent.message_id),
+        savedMessage,
+      };
     }
 
     if (item.kind === "delete") {
@@ -1002,12 +1012,24 @@ export async function processPendingTelegramOutbox(
 
     if (res.success) {
       sent += 1;
+      const savedId =
+        res.savedMessage && typeof res.savedMessage.id === "string"
+          ? res.savedMessage.id
+          : null;
       await admin
         .from("outbox")
         .update({
           status: "sent",
           error: null,
           locked_at: null,
+          ...(savedId
+            ? {
+                payload: {
+                  ...(item.payload ?? {}),
+                  saved_message_id: savedId,
+                },
+              }
+            : {}),
         })
         .eq("id", item.id);
       continue;

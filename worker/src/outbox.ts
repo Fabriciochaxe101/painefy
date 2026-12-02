@@ -317,9 +317,27 @@ export async function processDiscordOutboxItem(
       }
     });
 
+    const sentMeta = sentMessageMeta as {
+      id: string | null;
+      externalId: string;
+      content: string;
+    } | null;
+
     await admin
       .from("outbox")
-      .update({ status: "sent", error: null, locked_at: null })
+      .update({
+        status: "sent",
+        error: null,
+        locked_at: null,
+        ...(item.kind === "send" && sentMeta?.id
+          ? {
+              payload: {
+                ...(item.payload ?? {}),
+                saved_message_id: sentMeta.id,
+              },
+            }
+          : {}),
+      })
       .eq("id", item.id);
 
     try {

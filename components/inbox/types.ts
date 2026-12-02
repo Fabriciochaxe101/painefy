@@ -44,6 +44,7 @@ export interface InboxMessageRow {
   deleted_at: string | null;
   identities: InboxIdentitySummary | null;
   // Metadados locais para UI otimista e reconciliação via outbox
+  clientMessageId?: string;
   outboxId?: string;
   deliveryStatus?: OutboxStatus;
   deliveryError?: string | null;

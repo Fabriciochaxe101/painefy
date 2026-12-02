@@ -22,6 +22,15 @@ import type {
   InboxIdentitySummary,
   InboxMessageRow,
 } from "@/components/inbox/types";
+import {
+  attachOutboxMetadataToMessage,
+  createClientMessageId,
+  markMessageDeliveryFailed,
+  mergeInboxChannels,
+  reconcileMessageBatch,
+  reconcileSingleMessage,
+  sortInboxChannels,
+} from "@/lib/inbox/reconcile";
 import "@/components/inbox/inbox.css";
 
 const PAGE_SIZE = 50;
@@ -34,9 +43,11 @@ const MESSAGE_SELECT = `
   external_message_id,
   content,
   attachments,
+  embeds,
   direction,
   reply_to,
   created_at,
+  edited_at,
   deleted_at,
   identities (
     id,
@@ -96,6 +107,27 @@ export function InboxClient({
 
   const selectedChannelIdRef = useRef<string | null>(selectedChannelId);
   selectedChannelIdRef.current = selectedChannelId;
+  const channelsRef = useRef<InboxChannelListItem[]>(channels);
+  channelsRef.current = channels;
+  const channelFetchSeqRef = useRef(0);
+  const channelFetchAbortRef = useRef<AbortController | null>(null);
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+  const syncAbortRef = useRef<AbortController | null>(null);
+  const syncNowRef = useRef<(() => Promise<void>) | null>(null);
+  const retryingIdsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    setCommunities(initialCommunities);
+  }, [initialCommunities]);
+
+  useEffect(() => {
+    setChannels((prev) =>
+      mergeInboxChannels(prev, initialChannels, selectedChannelIdRef.current)
+    );
+    setSelectedChannelId((cur) => cur ?? initialChannels[0]?.id ?? null);
+  }, [initialChannels]);
+
   const commIdsKey = useMemo(
     () => communities.map((c) => c.id).sort().join(","),
     [communities]
@@ -152,32 +184,72 @@ export function InboxClient({
 
   const fetchInitialMessages = useCallback(
     async (channelId: string) => {
+      channelFetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      channelFetchAbortRef.current = controller;
+      const seq = ++channelFetchSeqRef.current;
+
       setLoadingMessages(true);
       setSelectedIdentity(null);
       try {
         const res = await fetch(
-          `/api/inbox/messages?channelId=${encodeURIComponent(channelId)}&limit=${PAGE_SIZE}`,
-          { cache: "no-store" }
+          `/api/inbox/messages?channelId=${encodeURIComponent(channelId)}&limit=${PAGE_SIZE}&syncSidebar=1`,
+          { cache: "no-store", signal: controller.signal }
         );
         const data = (await res.json()) as {
           messages?: InboxMessageRow[];
           hasMore?: boolean;
+          channels?: InboxChannelListItem[];
+          channelDeleted?: boolean;
           error?: string;
         };
 
         if (!res.ok) throw new Error(data.error || "Falha ao carregar");
+        if (
+          controller.signal.aborted ||
+          channelFetchSeqRef.current !== seq ||
+          selectedChannelIdRef.current !== channelId
+        ) {
+          return;
+        }
 
-        setMessages(data.messages ?? []);
+        if (Array.isArray(data.channels)) {
+          setChannels((prev) =>
+            mergeInboxChannels(prev, data.channels!, selectedChannelIdRef.current)
+          );
+        }
+
+        if (data.channelDeleted) {
+          setMessages([]);
+          setHasMore(false);
+          setSelectedChannelId(data.channels?.[0]?.id ?? null);
+          return;
+        }
+
+        setMessages((prev) =>
+          reconcileMessageBatch(prev, data.messages ?? [], {
+            activeChannelId: channelId,
+            replaceSnapshot: true,
+          })
+        );
         setHasMore(Boolean(data.hasMore));
         void markChannelAsRead(channelId);
-      } catch {
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         toast({
           type: "error",
           title: "Erro ao carregar mensagens",
           description: "Verifique sua conexão e tente novamente.",
         });
       } finally {
-        setLoadingMessages(false);
+        if (channelFetchSeqRef.current === seq) {
+          setLoadingMessages(false);
+        }
       }
     },
     [markChannelAsRead, toast]
@@ -185,6 +257,7 @@ export function InboxClient({
 
   const loadOlderMessages = useCallback(async (): Promise<number> => {
     if (!selectedChannelId || messages.length === 0 || loadingMore) return 0;
+    const targetChannelId = selectedChannelId;
     const oldest = messages.find(
       (m) => !m.id.startsWith("optimistic-") && !m.id.startsWith("outbox-")
     );
@@ -193,7 +266,7 @@ export function InboxClient({
     setLoadingMore(true);
     try {
       const res = await fetch(
-        `/api/inbox/messages?channelId=${encodeURIComponent(selectedChannelId)}&before=${encodeURIComponent(oldest.created_at)}&limit=${PAGE_SIZE}`,
+        `/api/inbox/messages?channelId=${encodeURIComponent(targetChannelId)}&before=${encodeURIComponent(oldest.created_at)}&limit=${PAGE_SIZE}`,
         { cache: "no-store" }
       );
       const data = (await res.json()) as {
@@ -201,16 +274,18 @@ export function InboxClient({
         hasMore?: boolean;
       };
       if (!res.ok) throw new Error("Falha ao carregar mensagens anteriores");
+      if (selectedChannelIdRef.current !== targetChannelId) return 0;
 
       const olderAsc = data.messages ?? [];
       setHasMore(Boolean(data.hasMore));
 
       if (olderAsc.length > 0) {
-        setMessages((prev) => {
-          const existingIds = new Set(prev.map((m) => m.id));
-          const uniqueOlder = olderAsc.filter((m) => !existingIds.has(m.id));
-          return [...uniqueOlder, ...prev];
-        });
+        setMessages((prev) =>
+          reconcileMessageBatch(prev, olderAsc, {
+            activeChannelId: targetChannelId,
+            maxMessages: null,
+          })
+        );
       }
 
       return olderAsc.length;
@@ -221,11 +296,15 @@ export function InboxClient({
 
   useEffect(() => {
     if (!selectedChannelId) {
+      channelFetchAbortRef.current?.abort();
       setMessages([]);
       setHasMore(false);
       return;
     }
     void fetchInitialMessages(selectedChannelId);
+    return () => {
+      channelFetchAbortRef.current?.abort();
+    };
   }, [selectedChannelId, fetchInitialMessages]);
 
   // Realtime do canal aberto (messages + outbox)
@@ -235,6 +314,7 @@ export function InboxClient({
       return;
     }
 
+    let cancelled = false;
     setRealtimeSubscribed(false);
 
     const sub = supabase
@@ -248,58 +328,61 @@ export function InboxClient({
           filter: `channel_id=eq.${selectedChannelId}`,
         },
         async (payload) => {
-          if (payload.eventType === "DELETE") return;
-          const rowId = (payload.new as { id?: string }).id;
-          if (!rowId) return;
+          if (cancelled || selectedChannelIdRef.current !== selectedChannelId) {
+            return;
+          }
 
-          const { data: fullRow } = await supabase
-            .from("messages")
-            .select(MESSAGE_SELECT)
-            .eq("id", rowId)
-            .maybeSingle();
+          if (payload.eventType === "DELETE") {
+            const deletedId = (payload.old as { id?: string } | null)?.id;
+            if (!deletedId) return;
+            setMessages((prev) => prev.filter((m) => m.id !== deletedId));
+            return;
+          }
 
-          if (!fullRow) return;
-          const hydrated = fullRow as unknown as InboxMessageRow;
+          const raw = payload.new as Partial<InboxMessageRow> & { id?: string };
+          if (!raw?.id) return;
 
-          setMessages((prev) => {
-            const existingIdx = prev.findIndex((m) => m.id === hydrated.id);
-            if (existingIdx >= 0) {
-              const copy = [...prev];
-              copy[existingIdx] = {
-                ...hydrated,
-                deliveryStatus:
-                  hydrated.direction === "out" ? "sent" : undefined,
+          let hydrated: InboxMessageRow;
+          if (raw.identity_id) {
+            const { data: fullRow } = await supabase
+              .from("messages")
+              .select(MESSAGE_SELECT)
+              .eq("id", raw.id)
+              .maybeSingle();
+
+            if (cancelled || selectedChannelIdRef.current !== selectedChannelId) {
+              return;
+            }
+            if (fullRow) {
+              hydrated = fullRow as unknown as InboxMessageRow;
+            } else {
+              hydrated = {
+                ...(raw as InboxMessageRow),
+                attachments: Array.isArray(raw.attachments)
+                  ? raw.attachments
+                  : [],
+                identities: null,
               };
-              return copy;
             }
+          } else {
+            hydrated = {
+              ...(raw as InboxMessageRow),
+              attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
+              identities: null,
+            };
+          }
 
-            // Reconcilia item otimista correspondente em mensagens 'out'
-            if (hydrated.direction === "out") {
-              const optIdx = prev.findIndex((m) => {
-                if (!m.id.startsWith("optimistic-")) return false;
-                if (m.content.trim() !== hydrated.content.trim()) return false;
-                if (m.content.trim().length > 0) return true;
-                return (
-                  (m.attachments?.length ?? 0) ===
-                  (hydrated.attachments?.length ?? 0)
-                );
-              });
-              if (optIdx >= 0) {
-                const copy = [...prev];
-                copy[optIdx] = { ...hydrated, deliveryStatus: "sent" };
-                return copy;
-              }
-            }
-
-            return [
-              ...prev,
+          setMessages((prev) =>
+            reconcileSingleMessage(
+              prev,
               {
                 ...hydrated,
                 deliveryStatus:
                   hydrated.direction === "out" ? "sent" : undefined,
               },
-            ];
-          });
+              { activeChannelId: selectedChannelId }
+            )
+          );
 
           if (hydrated.direction === "in") {
             void markChannelAsRead(selectedChannelId);
@@ -315,39 +398,56 @@ export function InboxClient({
           filter: `channel_id=eq.${selectedChannelId}`,
         },
         (payload) => {
+          if (cancelled || selectedChannelIdRef.current !== selectedChannelId) {
+            return;
+          }
           const item = payload.new as OutboxItem;
           if (item.kind !== "send") return;
 
+          const pl = (item.payload ?? {}) as Record<string, unknown>;
+          const clientMessageId =
+            typeof pl.client_message_id === "string"
+              ? pl.client_message_id
+              : undefined;
+          const savedMessageId =
+            typeof pl.saved_message_id === "string"
+              ? pl.saved_message_id
+              : undefined;
+
           setMessages((prev) =>
-            prev.map((m) =>
-              m.outboxId === item.id
-                ? {
-                    ...m,
-                    deliveryStatus: item.status,
-                    deliveryError: item.error,
-                  }
-                : m
-            )
+            attachOutboxMetadataToMessage(prev, {
+              outboxId: item.id,
+              clientMessageId,
+              savedMessageId,
+              deliveryStatus: item.status,
+              deliveryError: item.error,
+            })
           );
         }
       )
       .subscribe((status) => {
-        setRealtimeSubscribed(status === "SUBSCRIBED");
+        if (cancelled) return;
+        const ok = status === "SUBSCRIBED";
+        setRealtimeSubscribed(ok);
+        if (ok) {
+          void syncNowRef.current?.();
+        }
       });
 
     return () => {
+      cancelled = true;
       setRealtimeSubscribed(false);
       void supabase.removeChannel(sub);
     };
   }, [markChannelAsRead, selectedChannelId, supabase]);
 
-  // Realtime leve para atualizar prévias, contadores de não lidas e status dos bots na lista
+  // Realtime leve para atualizar prévias, contadores de não lidas, canais e status dos bots na lista
   useEffect(() => {
     const commIds = commIdsKey ? commIdsKey.split(",") : [];
     if (commIds.length === 0) return;
 
     const listSub = supabase
-      .channel("inbox-list-updates")
+      .channel(`inbox-list-updates-${commIdsKey.slice(0, 24)}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages" },
@@ -363,6 +463,11 @@ export function InboxClient({
           };
 
           if (!commIds.includes(row.community_id)) return;
+
+          if (!channelsRef.current.some((ch) => ch.id === row.channel_id)) {
+            void syncNowRef.current?.();
+            return;
+          }
 
           let authorLabel = row.direction === "out" ? "Você" : "Membro";
           if (row.direction === "in" && row.identity_id) {
@@ -390,21 +495,40 @@ export function InboxClient({
               : "");
 
           setChannels((prev) =>
-            prev.map((ch) => {
-              if (ch.id !== row.channel_id) return ch;
-              const isOpen = ch.id === selectedChannelIdRef.current;
-              return {
-                ...ch,
-                lastMessageAuthor: authorLabel,
-                lastMessagePreview: preview,
-                lastActivityAt: row.created_at,
-                unreadCount:
-                  !isOpen && row.direction === "in"
-                    ? ch.unreadCount + 1
-                    : ch.unreadCount,
-              };
-            })
+            sortInboxChannels(
+              prev.map((ch) => {
+                if (ch.id !== row.channel_id) return ch;
+                const isOpen = ch.id === selectedChannelIdRef.current;
+                return {
+                  ...ch,
+                  lastMessageAuthor: authorLabel,
+                  lastMessagePreview: preview,
+                  lastActivityAt: row.created_at,
+                  unreadCount:
+                    !isOpen && row.direction === "in"
+                      ? ch.unreadCount + 1
+                      : ch.unreadCount,
+                };
+              })
+            )
           );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "messages" },
+        (payload) => {
+          const row = payload.new as { community_id?: string };
+          if (row?.community_id && commIds.includes(row.community_id)) {
+            void syncNowRef.current?.();
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "messages" },
+        () => {
+          void syncNowRef.current?.();
         }
       )
       .on(
@@ -425,7 +549,7 @@ export function InboxClient({
           if (!commIds.includes(inserted.community_id)) return;
           setChannels((prev) => {
             if (prev.some((ch) => ch.id === inserted.id)) return prev;
-            return [
+            return sortInboxChannels([
               {
                 ...inserted,
                 lastMessageAuthor: null,
@@ -434,7 +558,7 @@ export function InboxClient({
                 unreadCount: 0,
               },
               ...prev,
-            ];
+            ]);
           });
           setSelectedChannelId((cur) => cur ?? inserted.id);
         }
@@ -446,10 +570,22 @@ export function InboxClient({
           const updated = payload.new as Channel;
           if (!commIds.includes(updated.community_id)) return;
           setChannels((prev) =>
-            prev.map((ch) =>
-              ch.id === updated.id ? { ...ch, ...updated } : ch
+            sortInboxChannels(
+              prev.map((ch) =>
+                ch.id === updated.id ? { ...ch, ...updated } : ch
+              )
             )
           );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "channels" },
+        (payload) => {
+          const deletedId = (payload.old as { id?: string } | null)?.id;
+          if (!deletedId) return;
+          setChannels((prev) => prev.filter((ch) => ch.id !== deletedId));
+          setSelectedChannelId((cur) => (cur === deletedId ? null : cur));
         }
       )
       .subscribe();
@@ -459,67 +595,41 @@ export function InboxClient({
     };
   }, [commIdsKey, supabase]);
 
-  // Quando ainda não existe nenhuma conversa carregada (ex.: bot Telegram recém-conectado),
-  // verifica periodicamente a chegada do primeiro canal/mensagem mesmo sem Realtime ativo.
-  useEffect(() => {
-    if (channels.length > 0) return;
-    const commIds = commIdsKey ? commIdsKey.split(",") : [];
-    if (commIds.length === 0) return;
+  // Sincronização unificada e adaptativa (sidebar + canal aberto + reconciliação)
+  const syncNow = useCallback(
+    async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      if (syncInFlightRef.current) {
+        syncPendingRef.current = true;
+        return;
+      }
 
-    let active = true;
-    const pollFirstChannels = async () => {
-      if (!active || document.visibilityState === "hidden") return;
-      const { data: freshChannels } = await supabase
-        .from("channels")
-        .select("*")
-        .in("community_id", commIds)
-        .order("name", { ascending: true });
-
-      if (!active || !freshChannels || freshChannels.length === 0) return;
-      const mapped: InboxChannelListItem[] = (freshChannels as Channel[]).map(
-        (ch) => ({
-          ...ch,
-          lastMessageAuthor: null,
-          lastMessagePreview: null,
-          lastActivityAt: new Date().toISOString(),
-          unreadCount: 0,
-        })
-      );
-      setChannels((prev) => (prev.length === 0 ? mapped : prev));
-      setSelectedChannelId((cur) => cur ?? mapped[0]?.id ?? null);
-    };
-
-    const timer = setInterval(() => {
-      void pollFirstChannels();
-    }, 4_000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [channels.length, commIdsKey, supabase]);
-
-  // Fallback automático de sincronização via API caso o WebSocket Realtime não esteja ativo ou perca eventos
-  useEffect(() => {
-    if (!selectedChannelId) return;
-
-    const intervalMs = realtimeSubscribed ? 12_000 : 3_000;
-    let active = true;
-
-    const syncNow = async () => {
-      if (!active || document.visibilityState === "hidden") return;
+      syncInFlightRef.current = true;
       const targetChannelId = selectedChannelIdRef.current;
-      if (!targetChannelId) return;
+      const controller = new AbortController();
+      syncAbortRef.current = controller;
 
       try {
-        const res = await fetch(
-          `/api/inbox/messages?channelId=${encodeURIComponent(targetChannelId)}&limit=${PAGE_SIZE}&syncSidebar=1`,
-          { cache: "no-store" }
-        );
-        if (!res.ok || !active || selectedChannelIdRef.current !== targetChannelId) {
+        const qs = new URLSearchParams({ syncSidebar: "1" });
+        if (targetChannelId) {
+          qs.set("channelId", targetChannelId);
+          qs.set("limit", String(PAGE_SIZE));
+        }
+
+        const res = await fetch(`/api/inbox/messages?${qs.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted) {
           return;
         }
+
         const data = (await res.json()) as {
           messages?: InboxMessageRow[];
+          channels?: InboxChannelListItem[];
+          channelDeleted?: boolean;
           channelSummaries?: Array<{
             id: string;
             lastMessageAuthor: string | null;
@@ -529,138 +639,126 @@ export function InboxClient({
           }>;
         };
 
-        const incoming = data.messages ?? [];
-        let gotNewInbound = false;
-
-        setMessages((prev) => {
-          const incomingById = new Map(incoming.map((m) => [m.id, m]));
-          const prevIds = new Set(prev.map((m) => m.id));
-
-          for (const m of incoming) {
-            if (!prevIds.has(m.id) && m.direction === "in") {
-              gotNewInbound = true;
-            }
-          }
-
-          // Atualiza existentes, mantém histórico mais antigo e itens otimistas locais não reconciliados
-          const reconciledIds = new Set<string>();
-          const updatedPrev = prev
-            .map((m) => {
-              const fresh = incomingById.get(m.id);
-              if (fresh) {
-                return {
-                  ...fresh,
-                  deliveryStatus:
-                    fresh.deliveryStatus ??
-                    (fresh.direction === "out" ? ("sent" as const) : undefined),
-                };
-              }
-              if (m.id.startsWith("optimistic-")) {
-                const match = incoming.find(
-                  (f) =>
-                    f.direction === "out" &&
-                    f.content.trim() === m.content.trim() &&
-                    Math.abs(
-                      new Date(f.created_at).getTime() -
-                        new Date(m.created_at).getTime()
-                    ) < 30_000
-                );
-                if (match && !prevIds.has(match.id)) {
-                  reconciledIds.add(match.id);
-                  return { ...match, deliveryStatus: "sent" as const };
-                }
-              }
-              return m;
-            })
-            .filter((m) => {
-              if (!m.id.startsWith("outbox-")) return true;
-              return incomingById.has(m.id);
-            });
-
-          const existingAfterMap = new Set(updatedPrev.map((m) => m.id));
-          const optimisticOutboxIds = new Set(
-            updatedPrev
-              .filter((m) => m.id.startsWith("optimistic-") && m.outboxId)
-              .map((m) => m.outboxId as string)
+        if (Array.isArray(data.channels)) {
+          const serverChannels = data.channels;
+          setChannels((prev) =>
+            mergeInboxChannels(prev, serverChannels, selectedChannelIdRef.current)
           );
-          const brandNew = incoming.filter((m) => {
-            if (existingAfterMap.has(m.id) || reconciledIds.has(m.id)) {
-              return false;
-            }
-            if (m.id.startsWith("outbox-")) {
-              if (m.outboxId && optimisticOutboxIds.has(m.outboxId)) {
-                return false;
-              }
-              const hasMatchingOptimistic = updatedPrev.some(
-                (opt) =>
-                  opt.id.startsWith("optimistic-") &&
-                  opt.content.trim() === m.content.trim() &&
-                  Math.abs(
-                    new Date(opt.created_at).getTime() -
-                      new Date(m.created_at).getTime()
-                  ) < 15_000
-              );
-              if (hasMatchingOptimistic) return false;
-            }
-            return true;
-          });
-
-          if (brandNew.length === 0 && updatedPrev.length === prev.length) {
-            const changed = updatedPrev.some((m, i) => m !== prev[i]);
-            if (!changed) return prev;
+          if (!selectedChannelIdRef.current && serverChannels.length > 0) {
+            setSelectedChannelId(serverChannels[0].id);
           }
-
-          return [...updatedPrev, ...brandNew].sort(
-            (a, b) =>
-              new Date(a.created_at).getTime() -
-              new Date(b.created_at).getTime()
-          );
-        });
-
-        if (gotNewInbound) {
-          void markChannelAsRead(targetChannelId);
-        }
-
-        if (data.channelSummaries && data.channelSummaries.length > 0) {
+        } else if (data.channelSummaries && data.channelSummaries.length > 0) {
           const summaryById = new Map(
             data.channelSummaries.map((s) => [s.id, s])
           );
           setChannels((prev) =>
-            prev.map((ch) => {
-              const s = summaryById.get(ch.id);
-              if (!s) return ch;
-              if (
-                ch.lastActivityAt === s.lastActivityAt &&
-                ch.lastMessagePreview === s.lastMessagePreview &&
-                ch.unreadCount === s.unreadCount
-              ) {
-                return ch;
-              }
-              return {
-                ...ch,
-                lastMessageAuthor: s.lastMessageAuthor ?? ch.lastMessageAuthor,
-                lastMessagePreview:
-                  s.lastMessagePreview ?? ch.lastMessagePreview,
-                lastActivityAt: s.lastActivityAt ?? ch.lastActivityAt,
-                unreadCount: s.unreadCount,
-              };
-            })
+            sortInboxChannels(
+              prev.map((ch) => {
+                const s = summaryById.get(ch.id);
+                if (!s) return ch;
+                if (
+                  ch.lastActivityAt === s.lastActivityAt &&
+                  ch.lastMessagePreview === s.lastMessagePreview &&
+                  ch.unreadCount === s.unreadCount
+                ) {
+                  return ch;
+                }
+                return {
+                  ...ch,
+                  lastMessageAuthor: s.lastMessageAuthor ?? ch.lastMessageAuthor,
+                  lastMessagePreview:
+                    s.lastMessagePreview ?? ch.lastMessagePreview,
+                  lastActivityAt: s.lastActivityAt ?? ch.lastActivityAt,
+                  unreadCount:
+                    ch.id === selectedChannelIdRef.current ? 0 : s.unreadCount,
+                };
+              })
+            )
           );
         }
+
+        if (data.channelDeleted && selectedChannelIdRef.current === targetChannelId) {
+          setMessages([]);
+          setHasMore(false);
+          setSelectedChannelId(data.channels?.[0]?.id ?? null);
+          return;
+        }
+
+        if (
+          targetChannelId &&
+          selectedChannelIdRef.current === targetChannelId &&
+          Array.isArray(data.messages)
+        ) {
+          const incoming = data.messages;
+          let gotNewInbound = false;
+
+          setMessages((prev) => {
+            const prevIds = new Set(prev.map((m) => m.id));
+            for (const m of incoming) {
+              if (!prevIds.has(m.id) && m.direction === "in") {
+                gotNewInbound = true;
+              }
+            }
+            return reconcileMessageBatch(prev, incoming, {
+              activeChannelId: targetChannelId,
+              replaceSnapshot: false,
+              pruneOrphanOutbox: true,
+            });
+          });
+
+          if (gotNewInbound) {
+            void markChannelAsRead(targetChannelId);
+          }
+        }
       } catch {
-        // Silencioso em erro transitório de polling
+        // Silencioso em erro transitório ou abortado
+      } finally {
+        syncInFlightRef.current = false;
+        if (syncPendingRef.current) {
+          syncPendingRef.current = false;
+          if (
+            typeof document === "undefined" ||
+            document.visibilityState !== "hidden"
+          ) {
+            void syncNow();
+          }
+        }
       }
-    };
+    },
+    [markChannelAsRead]
+  );
+
+  syncNowRef.current = syncNow;
+
+  // Ciclo adaptativo + retomada automática ao voltar para a aba, foco ou reconexão de rede
+  useEffect(() => {
+    const intervalMs = realtimeSubscribed ? 12_000 : 3_500;
+
+    if (!selectedChannelIdRef.current) {
+      void syncNow();
+    }
 
     const timer = window.setInterval(() => {
       void syncNow();
     }, intervalMs);
 
-    return () => {
-      active = false;
-      window.clearInterval(timer);
+    const handleResume = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncNow();
     };
-  }, [markChannelAsRead, realtimeSubscribed, selectedChannelId]);
+
+    window.addEventListener("focus", handleResume);
+    window.addEventListener("online", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
+
+    return () => {
+      window.clearInterval(timer);
+      syncAbortRef.current?.abort();
+      window.removeEventListener("focus", handleResume);
+      window.removeEventListener("online", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
+    };
+  }, [realtimeSubscribed, syncNow]);
 
   async function handleSendMessage(
     content: string,
@@ -669,14 +767,16 @@ export function InboxClient({
   ) {
     if (!selectedChannel || !selectedCommunity) return;
 
-    const tempId = `optimistic-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 7)}`;
+    const targetChannelId = selectedChannel.id;
+    const targetCommunityId = selectedCommunity.id;
+    const clientMessageId = createClientMessageId();
+    const tempId = `optimistic-${clientMessageId}`;
 
     const optimisticMsg: InboxMessageRow = {
       id: tempId,
-      community_id: selectedCommunity.id,
-      channel_id: selectedChannel.id,
+      clientMessageId,
+      community_id: targetCommunityId,
+      channel_id: targetChannelId,
       identity_id: null,
       external_message_id: null,
       content,
@@ -697,17 +797,23 @@ export function InboxClient({
           ? `📎 ${attachments.length} anexos`
           : "");
 
-    setMessages((prev) => [...prev, optimisticMsg]);
+    setMessages((prev) =>
+      reconcileSingleMessage(prev, optimisticMsg, {
+        activeChannelId: selectedChannelIdRef.current,
+      })
+    );
     setChannels((prev) =>
-      prev.map((ch) =>
-        ch.id === selectedChannel.id
-          ? {
-              ...ch,
-              lastMessageAuthor: "Você",
-              lastMessagePreview: previewLabel,
-              lastActivityAt: optimisticMsg.created_at,
-            }
-          : ch
+      sortInboxChannels(
+        prev.map((ch) =>
+          ch.id === targetChannelId
+            ? {
+                ...ch,
+                lastMessageAuthor: "Você",
+                lastMessagePreview: previewLabel,
+                lastActivityAt: optimisticMsg.created_at,
+              }
+            : ch
+        )
       )
     );
 
@@ -717,9 +823,10 @@ export function InboxClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind: "send",
-          communityId: selectedCommunity.id,
-          channelId: selectedChannel.id,
+          communityId: targetCommunityId,
+          channelId: targetChannelId,
           content,
+          clientMessageId,
           attachments: attachments.map((a) => ({
             url: a.url,
             storagePath: a.storagePath,
@@ -739,77 +846,72 @@ export function InboxClient({
 
       if (!res.ok) {
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempId
-              ? {
-                  ...m,
-                  outboxId: data.outbox?.id,
-                  deliveryStatus: "failed",
-                  deliveryError:
-                    data.error || "Não foi possível enviar a mensagem.",
-                }
-              : m
-          )
+          markMessageDeliveryFailed(prev, {
+            id: tempId,
+            clientMessageId,
+            outboxId: data.outbox?.id,
+            errorMessage: data.error || "Não foi possível enviar a mensagem.",
+          })
         );
         return;
       }
 
       const outbox = data.outbox;
       const savedMsg = data.message;
-      setMessages((prev) => {
-        if (savedMsg) {
-          const alreadyFromRealtime = prev.some((m) => m.id === savedMsg.id);
-          if (alreadyFromRealtime) {
-            return prev.filter((m) => m.id !== tempId);
-          }
-          return prev.map((m) =>
-            m.id === tempId
-              ? {
-                  ...savedMsg,
-                  outboxId: outbox?.id,
-                  deliveryStatus: "sent",
-                  deliveryError: null,
-                }
-              : m
-          );
-        }
 
-        return prev.map((m) =>
-          m.id === tempId
-            ? {
-                ...m,
-                outboxId: outbox?.id,
-                deliveryStatus: outbox?.status ?? "sent",
-                deliveryError: outbox?.error ?? null,
-              }
-            : m
+      if (savedMsg) {
+        const reconciledRow: InboxMessageRow = {
+          ...savedMsg,
+          clientMessageId: savedMsg.clientMessageId ?? clientMessageId,
+          outboxId: savedMsg.outboxId ?? outbox?.id,
+          deliveryStatus: "sent",
+          deliveryError: null,
+        };
+        setMessages((prev) =>
+          reconcileSingleMessage(prev, reconciledRow, {
+            activeChannelId: selectedChannelIdRef.current,
+          })
         );
-      });
+        return;
+      }
+
+      if (outbox?.id) {
+        setMessages((prev) =>
+          attachOutboxMetadataToMessage(prev, {
+            clientMessageId,
+            outboxId: outbox.id,
+            deliveryStatus: outbox.status,
+            deliveryError: outbox.error,
+          })
+        );
+      }
     } catch (err) {
       setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId
-            ? {
-                ...m,
-                deliveryStatus: "failed",
-                deliveryError:
-                  err instanceof Error
-                    ? err.message
-                    : "Falha de rede ao enviar.",
-              }
-            : m
-        )
+        markMessageDeliveryFailed(prev, {
+          id: tempId,
+          clientMessageId,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : "Falha de rede ao enviar.",
+        })
       );
     }
   }
 
   async function handleRetryMessage(failedMsg: InboxMessageRow) {
-    setMessages((prev) => prev.filter((m) => m.id !== failedMsg.id));
-    await handleSendMessage(
-      failedMsg.content,
-      failedMsg.reply_to,
-      failedMsg.attachments ?? []
-    );
+    if (retryingIdsRef.current.has(failedMsg.id)) return;
+    retryingIdsRef.current.add(failedMsg.id);
+    try {
+      setMessages((prev) => prev.filter((m) => m.id !== failedMsg.id));
+      await handleSendMessage(
+        failedMsg.content,
+        failedMsg.reply_to,
+        failedMsg.attachments ?? []
+      );
+    } finally {
+      retryingIdsRef.current.delete(failedMsg.id);
+    }
   }
 
   async function handleDeleteMessage(msg: InboxMessageRow) {
