@@ -48,7 +48,49 @@ export function LoginForm() {
   const [loadingEmail, setLoadingEmail] = useState(false);
   const [loadingDiscord, setLoadingDiscord] = useState(false);
   const [magicSent, setMagicSent] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+
+  async function handleForgotPassword() {
+    const parsed = magicLinkSchema.safeParse({ email });
+    if (!parsed.success) {
+      setFieldErrors({
+        email: parsed.error.flatten().fieldErrors.email?.[0] ?? "Informe seu e-mail acima para recuperar a senha.",
+      });
+      return;
+    }
+
+    try {
+      setSendingReset(true);
+      const supabase = createClient();
+      const callbackUrl = new URL(ROUTES.authCallback, window.location.origin);
+      callbackUrl.searchParams.set("next", ROUTES.configuracoesSeguranca);
+
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        parsed.data.email,
+        {
+          redirectTo: callbackUrl.toString(),
+        }
+      );
+      if (error) throw error;
+
+      toast({
+        type: "success",
+        title: "E-mail de recuperação enviado",
+        description:
+          "Confira sua caixa de entrada e clique no link para definir uma nova senha.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Não foi possível enviar recuperação",
+        description:
+          err instanceof Error ? err.message : "Tente novamente em instantes.",
+      });
+    } finally {
+      setSendingReset(false);
+    }
+  }
 
   async function handleDiscordLogin() {
     try {
@@ -328,19 +370,33 @@ export function LoginForm() {
           />
 
           {mode !== "magic" && (
-            <Input
-              label="Senha"
-              type="password"
-              placeholder="Mínimo 6 caracteres"
-              autoComplete={
-                mode === "signup" ? "new-password" : "current-password"
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              error={fieldErrors.password}
-              leftIcon={<Lock className="h-4 w-4" />}
-              className="h-12 text-[15px]"
-            />
+            <div className="flex flex-col gap-1.5">
+              <Input
+                label="Senha"
+                type="password"
+                placeholder="Mínimo 6 caracteres"
+                autoComplete={
+                  mode === "signup" ? "new-password" : "current-password"
+                }
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                error={fieldErrors.password}
+                leftIcon={<Lock className="h-4 w-4" />}
+                className="h-12 text-[15px]"
+              />
+              {mode === "signin" && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={sendingReset}
+                    onClick={handleForgotPassword}
+                    className="text-xs font-medium text-accent hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {sendingReset ? "Enviando recuperação..." : "Esqueci minha senha"}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           {mode === "signup" && (

@@ -242,6 +242,19 @@ export async function POST(request: Request) {
     const nowIso = new Date().toISOString();
 
     if (charge.status === "paid") {
+      if (
+        hasActivePaidPeriod &&
+        currentSub?.provider_subscription_id &&
+        charge.providerSubscriptionId &&
+        currentSub.provider_subscription_id !== charge.providerSubscriptionId
+      ) {
+        try {
+          await provider.cancelSubscription(currentSub.provider_subscription_id);
+        } catch {
+          // Segue ativando nova assinatura mesmo se antiga já tiver encerrado
+        }
+      }
+
       await admin.from("workspace_subscriptions").upsert({
         workspace_id: ctx.workspace.id,
         plan: data.plan,
@@ -260,7 +273,8 @@ export async function POST(request: Request) {
         updated_at: nowIso,
       });
     } else {
-      // Mantém o plano atual (ex.: free) até o webhook confirmar o pagamento
+      // Mantém o plano atual e a assinatura ativa anterior (em caso de upgrade pendente)
+      // até o webhook confirmar o pagamento da nova fatura.
       await admin.from("workspace_subscriptions").upsert({
         workspace_id: ctx.workspace.id,
         plan: hasActivePaidPeriod ? currentSub.plan : "free",
@@ -268,7 +282,9 @@ export async function POST(request: Request) {
         billing_cycle: data.billingCycle,
         provider: provider.name,
         provider_customer_id: charge.providerCustomerId,
-        provider_subscription_id: charge.providerSubscriptionId,
+        provider_subscription_id: hasActivePaidPeriod
+          ? currentSub.provider_subscription_id
+          : charge.providerSubscriptionId,
         billing_name: data.billingName,
         billing_tax_id: data.billingTaxId,
         billing_email: data.billingEmail,

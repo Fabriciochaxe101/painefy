@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { KeyRound, LogOut, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { KeyRound, Lock, LogOut, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -37,6 +37,50 @@ export function SecurityClient({
   const [enrolling, setEnrolling] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [revokingSessions, setRevokingSessions] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [updatingPassword, setUpdatingPassword] = useState(false);
+
+  async function handleUpdatePassword(e: FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      toast({
+        type: "error",
+        title: "Senha muito curta",
+        description: "A nova senha precisa ter pelo menos 6 caracteres.",
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast({
+        type: "error",
+        title: "Senhas não conferem",
+        description: "Digite a mesma senha nos dois campos.",
+      });
+      return;
+    }
+    try {
+      setUpdatingPassword(true);
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) throw error;
+      setNewPassword("");
+      setConfirmPassword("");
+      toast({
+        type: "success",
+        title: "Senha atualizada com sucesso",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Erro ao atualizar senha",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUpdatingPassword(false);
+    }
+  }
 
   const loadFactors = useCallback(async () => {
     try {
@@ -288,6 +332,46 @@ export function SecurityClient({
             </div>
           </form>
         )}
+      </Card>
+
+      {/* Senha da conta */}
+      <Card padding="lg" className="space-y-4">
+        <div className="flex items-start gap-3">
+          <Lock className="mt-1 h-5 w-5 text-accent" />
+          <div>
+            <h2 className="text-lg font-semibold text-text-primary">
+              Senha da conta
+            </h2>
+            <p className="mt-1 text-sm text-text-secondary">
+              Defina ou atualize sua senha de acesso por e-mail.
+            </p>
+          </div>
+        </div>
+        <form onSubmit={handleUpdatePassword} className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Nova senha"
+            type="password"
+            placeholder="Mínimo 6 caracteres"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+          />
+          <Input
+            label="Confirmar nova senha"
+            type="password"
+            placeholder="Repita a nova senha"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            required
+          />
+          <div className="sm:col-span-2">
+            <Button type="submit" variant="secondary" loading={updatingPassword}>
+              Atualizar senha
+            </Button>
+          </div>
+        </form>
       </Card>
 
       {/* Sessões ativas */}

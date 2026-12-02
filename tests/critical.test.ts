@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -15,6 +17,7 @@ import { hasPermission, normalizeRole } from "../lib/permissions.ts";
 import { PLANS, formatPlanPriceBrl } from "../lib/plans.ts";
 import { ROUTES, sanitizeRedirectTo } from "../lib/routes.ts";
 import {
+  computeRenewedPeriodEnd,
   evaluateSaasWebhookAction,
   getActiveSaasBillingProviderName,
   getSaasBillingMode,
@@ -517,4 +520,76 @@ test("Montador de Servidor: presets nunca emitem bits proibidos e sanitização 
       assert.equal(bits & FORBIDDEN_BLUEPRINT_PERM_BITS, BigInt(0));
     }
   }
+});
+
+test("Asaas ciclo completo: renovação estendida, estorno/chargeback e guards de autenticação/convite", () => {
+  // 1. Estorno e chargeback derrubam plano com idempotência
+  assert.equal(
+    evaluateSaasWebhookAction({
+      verifiedPaid: false,
+      verifiedStatus: "REFUNDED",
+      currentInvoiceStatus: "paid",
+      payloadEvent: "PAYMENT_REFUNDED",
+    }),
+    "mark_refunded"
+  );
+  assert.equal(
+    evaluateSaasWebhookAction({
+      verifiedPaid: false,
+      verifiedStatus: "REFUNDED",
+      currentInvoiceStatus: "refunded",
+      payloadEvent: "PAYMENT_REFUNDED",
+    }),
+    "ignore"
+  );
+
+  // 2. Renovação estende a partir do vencimento atual sem perder dias pagos; upgrade parte de agora
+  const nowMs = Date.UTC(2026, 11, 2, 12, 0, 0);
+  const existingEnd = new Date(nowMs + 5 * 86_400_000).toISOString();
+  const renewed = computeRenewedPeriodEnd({
+    currentPlan: "creator",
+    targetPlan: "creator",
+    currentPeriodEnd: existingEnd,
+    cycleDays: 30,
+    nowMs,
+  });
+  assert.equal(renewed, new Date(nowMs + 35 * 86_400_000).toISOString());
+
+  const upgraded = computeRenewedPeriodEnd({
+    currentPlan: "creator",
+    targetPlan: "pro",
+    currentPeriodEnd: existingEnd,
+    cycleDays: 30,
+    nowMs,
+  });
+  assert.equal(upgraded, new Date(nowMs + 30 * 86_400_000).toISOString());
+
+  // 3. Invariantes de segurança em Asaas webhook/subscription e callback de convite expirado
+  const root = process.cwd();
+  const asaasWebhook = fs.readFileSync(
+    path.join(root, "app/api/billing/webhooks/asaas/route.ts"),
+    "utf8"
+  );
+  assert.match(asaasWebhook, /provider\.verifyPayment/);
+  assert.match(asaasWebhook, /provider_subscription_id/);
+  assert.match(asaasWebhook, /mark_refunded/);
+
+  const saasLib = fs.readFileSync(
+    path.join(root, "lib/billing/saas.ts"),
+    "utf8"
+  );
+  assert.match(saasLib, /\$aact_prod_/);
+  assert.match(saasLib, /\$aact_hmlg_/);
+
+  const authCallback = fs.readFileSync(
+    path.join(root, "app/auth/callback/route.ts"),
+    "utf8"
+  );
+  assert.match(authCallback, /expires_at\.is\.null,expires_at\.gt\./);
+
+  const loginForm = fs.readFileSync(
+    path.join(root, "components/auth/LoginForm.tsx"),
+    "utf8"
+  );
+  assert.match(loginForm, /resetPasswordForEmail/);
 });

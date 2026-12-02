@@ -129,6 +129,7 @@ export type SaasWebhookDecision =
   | "idempotent_paid"
   | "activate_paid"
   | "mark_overdue"
+  | "mark_refunded"
   | "ignore";
 
 /**
@@ -140,19 +141,54 @@ export function evaluateSaasWebhookAction(input: {
   currentInvoiceStatus: string;
   payloadEvent?: string | null;
 }): SaasWebhookDecision {
+  const statusUpper = String(input.verifiedStatus ?? "").toUpperCase();
+  const eventUpper = String(input.payloadEvent ?? "").toUpperCase();
+
+  if (
+    statusUpper === "REFUNDED" ||
+    statusUpper === "CHARGEBACK_REQUESTED" ||
+    eventUpper === "PAYMENT_REFUNDED" ||
+    eventUpper === "PAYMENT_CHARGEBACK_REQUESTED"
+  ) {
+    return input.currentInvoiceStatus === "refunded"
+      ? "ignore"
+      : "mark_refunded";
+  }
+
   if (input.verifiedPaid && input.currentInvoiceStatus === "paid") {
     return "idempotent_paid";
   }
   if (input.verifiedPaid) {
     return "activate_paid";
   }
-  if (
-    input.payloadEvent === "PAYMENT_OVERDUE" ||
-    input.verifiedStatus === "OVERDUE"
-  ) {
+  if (eventUpper === "PAYMENT_OVERDUE" || statusUpper === "OVERDUE") {
     return "mark_overdue";
   }
   return "ignore";
+}
+
+/**
+ * Estende a validade a partir do fim do ciclo vigente em renovações antecipadas,
+ * ou a partir de agora em upgrades/novas ativações.
+ */
+export function computeRenewedPeriodEnd(input: {
+  currentPlan: string;
+  targetPlan: string;
+  currentPeriodEnd: string | null;
+  cycleDays: number;
+  nowMs?: number;
+}): string {
+  const nowMs = input.nowMs ?? Date.now();
+  const existingEndMs = input.currentPeriodEnd
+    ? new Date(input.currentPeriodEnd).getTime()
+    : 0;
+  const baseMs =
+    input.currentPlan === input.targetPlan &&
+    Number.isFinite(existingEndMs) &&
+    existingEndMs > nowMs
+      ? existingEndMs
+      : nowMs;
+  return new Date(baseMs + input.cycleDays * 24 * 60 * 60 * 1000).toISOString();
 }
 
 export type SaasBillingProviderName = "syncpay" | "asaas";

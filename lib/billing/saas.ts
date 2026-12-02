@@ -71,6 +71,11 @@ export interface SaasBillingProvider {
     paid: boolean;
     status: string;
     amountCents: number;
+    subscriptionId?: string | null;
+    externalReference?: string | null;
+    billingType?: "PIX" | "BOLETO" | "CREDIT_CARD" | null;
+    dueDate?: string | null;
+    invoiceUrl?: string | null;
   }>;
   cancelSubscription(providerSubscriptionId: string): Promise<void>;
 }
@@ -83,11 +88,12 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
   readonly name = "asaas";
   private apiKey: string;
   private baseUrl: string;
+  private sandbox: boolean;
 
   constructor() {
     this.apiKey = process.env.ASAAS_SAAS_API_KEY?.trim() || "";
-    const sandbox = process.env.ASAAS_SAAS_SANDBOX === "true";
-    this.baseUrl = sandbox
+    this.sandbox = process.env.ASAAS_SAAS_SANDBOX === "true";
+    this.baseUrl = this.sandbox
       ? "https://sandbox.asaas.com/api/v3"
       : "https://api.asaas.com/v3";
   }
@@ -96,6 +102,16 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
     if (!this.apiKey) {
       throw new Error(
         "ASAAS_SAAS_API_KEY não configurada no servidor para cobrança recorrente."
+      );
+    }
+    if (this.sandbox && this.apiKey.startsWith("$aact_prod_")) {
+      throw new Error(
+        "Configuração inconsistente: ASAAS_SAAS_SANDBOX=true, mas ASAAS_SAAS_API_KEY é uma chave de produção ($aact_prod_). Use uma chave Sandbox ($aact_hmlg_) nos testes."
+      );
+    }
+    if (!this.sandbox && this.apiKey.startsWith("$aact_hmlg_")) {
+      throw new Error(
+        "Configuração inconsistente: ASAAS_SAAS_SANDBOX=false, mas ASAAS_SAAS_API_KEY é uma chave Sandbox ($aact_hmlg_)."
       );
     }
   }
@@ -107,6 +123,7 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
       headers: {
         access_token: this.apiKey,
         "Content-Type": "application/json",
+        "User-Agent": "Painefy/1.0",
         ...(init?.headers ?? {}),
       },
       cache: "no-store",
@@ -174,6 +191,7 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
         id: string;
         status: string;
         invoiceUrl?: string;
+        bankSlipUrl?: string;
         dueDate?: string;
       }>;
     }>(`/subscriptions/${subscription.id}/payments?limit=1`);
@@ -198,7 +216,7 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
       providerCustomerId: customerId,
       providerSubscriptionId: subscription.id,
       externalPaymentId: first?.id ?? subscription.id,
-      invoiceUrl: first?.invoiceUrl ?? null,
+      invoiceUrl: first?.invoiceUrl ?? first?.bankSlipUrl ?? null,
       pixQrCode,
       status: paid ? "paid" : "pending",
       amountCents,
@@ -211,12 +229,30 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
       id: string;
       status: string;
       value: number;
+      subscription?: string;
+      externalReference?: string;
+      billingType?: string;
+      dueDate?: string;
+      invoiceUrl?: string;
+      bankSlipUrl?: string;
     }>(`/payments/${encodeURIComponent(externalPaymentId)}`);
+
+    const normalizedBillingType: "PIX" | "BOLETO" | "CREDIT_CARD" | null =
+      payment.billingType === "PIX" ||
+      payment.billingType === "BOLETO" ||
+      payment.billingType === "CREDIT_CARD"
+        ? payment.billingType
+        : null;
 
     return {
       paid: payment.status === "RECEIVED" || payment.status === "CONFIRMED",
       status: payment.status,
       amountCents: Math.round((payment.value ?? 0) * 100),
+      subscriptionId: payment.subscription ?? null,
+      externalReference: payment.externalReference ?? null,
+      billingType: normalizedBillingType,
+      dueDate: payment.dueDate ?? null,
+      invoiceUrl: payment.invoiceUrl ?? payment.bankSlipUrl ?? null,
     };
   }
 

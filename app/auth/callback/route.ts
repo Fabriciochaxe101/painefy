@@ -27,11 +27,13 @@ export async function GET(request: Request) {
     // Aceita convites pendentes vinculados ao e-mail do usuário
     if (user.email) {
       const admin = createAdminClient();
+      const nowIso = new Date().toISOString();
       const { data: pendingInvites } = await admin
         .from("workspace_invites")
         .select("id, workspace_id, role")
         .ilike("email", user.email)
-        .eq("status", "pending");
+        .eq("status", "pending")
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`);
 
       if (pendingInvites && pendingInvites.length > 0) {
         for (const inv of pendingInvites) {
