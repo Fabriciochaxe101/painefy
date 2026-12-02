@@ -89,6 +89,20 @@ export const ENCRYPTED_COLUMNS: readonly EncryptedColumnSpec[] = [
       "app/api/webhooks/[id]/test/route.ts",
     ],
   },
+  {
+    id: "workspace_api_key_copy",
+    table: "api_keys",
+    idColumn: "id",
+    encryptedColumn: "encrypted_key",
+    timestampColumn: "updated_at",
+    touchTimestamp: true,
+    description:
+      "Cópia cifrada AES-256-GCM da chave de API para cópia sob demanda sem exibição na UI",
+    allowedFiles: [
+      "app/api/developers/keys/route.ts",
+      "app/api/developers/keys/[id]/copy/route.ts",
+    ],
+  },
 ];
 
 export const ALLOWED_ENCRYPTION_CALLERS: readonly string[] = Array.from(

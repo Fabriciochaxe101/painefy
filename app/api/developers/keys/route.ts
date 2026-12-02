@@ -8,6 +8,17 @@ import {
 import { extractRequestIp, recordAuditLog } from "@/lib/audit";
 import { enforcePlanQuota } from "@/lib/billing/saas";
 import { API_KEY_SCOPES, generateApiKey } from "@/lib/api/auth";
+import { encryptSecret } from "@/lib/security/crypto";
+
+function isMissingEncryptedKeyColumnError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === "42703" ||
+    e.code === "PGRST204" ||
+    /encrypted_key/i.test(String(e.message ?? ""))
+  );
+}
 
 const createKeySchema = z.object({
   name: z
@@ -44,11 +55,11 @@ export async function GET() {
   }
 
   const admin = createAdminClient();
-  const [{ data: keys, error }, { data: auditLogs }] = await Promise.all([
+  const [keysWithCopyRes, { data: auditLogs }] = await Promise.all([
     admin
       .from("api_keys")
       .select(
-        "id, name, prefix, scopes, trusted, last_used_at, revoked_at, created_at"
+        "id, name, prefix, scopes, trusted, last_used_at, revoked_at, created_at, encrypted_key"
       )
       .eq("workspace_id", ctx.workspace.id)
       .order("created_at", { ascending: false }),
@@ -60,15 +71,37 @@ export async function GET() {
       .limit(40),
   ]);
 
-  if (error) {
+  let keysRows: Array<Record<string, unknown>> = [];
+  if (keysWithCopyRes.error && isMissingEncryptedKeyColumnError(keysWithCopyRes.error)) {
+    const fallback = await admin
+      .from("api_keys")
+      .select(
+        "id, name, prefix, scopes, trusted, last_used_at, revoked_at, created_at"
+      )
+      .eq("workspace_id", ctx.workspace.id)
+      .order("created_at", { ascending: false });
+
+    if (fallback.error) {
+      return NextResponse.json(
+        { error: "Erro ao listar chaves de API." },
+        { status: 500 }
+      );
+    }
+    keysRows = (fallback.data ?? []).map((k) => ({ ...k, canCopy: false }));
+  } else if (keysWithCopyRes.error) {
     return NextResponse.json(
       { error: "Erro ao listar chaves de API." },
       { status: 500 }
     );
+  } else {
+    keysRows = (keysWithCopyRes.data ?? []).map(({ encrypted_key, ...rest }) => ({
+      ...rest,
+      canCopy: Boolean(encrypted_key),
+    }));
   }
 
   return NextResponse.json({
-    keys: keys ?? [],
+    keys: keysRows,
     auditLogs: auditLogs ?? [],
   });
 }
@@ -117,7 +150,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: quota.error }, { status: 403 });
   }
 
-  const { data: created, error } = await admin
+  let encryptedKey: string | null = null;
+  try {
+    encryptedKey = encryptSecret(fullKey);
+  } catch {
+    encryptedKey = null;
+  }
+
+  let insertRes = await admin
     .from("api_keys")
     .insert({
       workspace_id: ctx.workspace.id,
@@ -127,9 +167,29 @@ export async function POST(request: Request) {
       scopes: parsed.data.scopes,
       trusted: parsed.data.trusted,
       created_by: ctx.userId,
+      ...(encryptedKey ? { encrypted_key: encryptedKey } : {}),
     })
     .select("id, name, prefix, scopes, trusted, last_used_at, revoked_at, created_at")
     .single();
+
+  if (insertRes.error && isMissingEncryptedKeyColumnError(insertRes.error)) {
+    encryptedKey = null;
+    insertRes = await admin
+      .from("api_keys")
+      .insert({
+        workspace_id: ctx.workspace.id,
+        name: parsed.data.name,
+        prefix,
+        key_hash: keyHash,
+        scopes: parsed.data.scopes,
+        trusted: parsed.data.trusted,
+        created_by: ctx.userId,
+      })
+      .select("id, name, prefix, scopes, trusted, last_used_at, revoked_at, created_at")
+      .single();
+  }
+
+  const { data: created, error } = insertRes;
 
   if (error || !created) {
     return NextResponse.json(
@@ -149,8 +209,11 @@ export async function POST(request: Request) {
     ip: extractRequestIp(request),
   });
 
-  // fullKey é retornada apenas nesta resposta de criação
-  return NextResponse.json({ key: created, fullKey }, { status: 201 });
+  // fullKey é retornada apenas nesta resposta de criação (ou sob demanda no botão Copiar)
+  return NextResponse.json(
+    { key: { ...created, canCopy: Boolean(encryptedKey) }, fullKey },
+    { status: 201 }
+  );
 }
 
 export async function DELETE(request: Request) {

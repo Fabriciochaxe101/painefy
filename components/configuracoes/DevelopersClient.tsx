@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, KeyRound, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { API_KEY_SCOPES, type ApiKeyScope } from "@/lib/events/constants";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -23,6 +23,7 @@ interface ApiKeyRow {
   last_used_at: string | null;
   revoked_at: string | null;
   created_at: string;
+  canCopy?: boolean;
 }
 
 interface McpAuditRow {
@@ -64,6 +65,8 @@ export function DevelopersClient() {
 
   const [createdFullKey, setCreatedFullKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyingRowId, setCopyingRowId] = useState<string | null>(null);
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
 
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyRow | null>(null);
   const [revoking, setRevoking] = useState(false);
@@ -149,6 +152,43 @@ export function DevelopersClient() {
     await navigator.clipboard.writeText(createdFullKey);
     setCopied(true);
     toast({ type: "success", title: "Chave copiada" });
+  }
+
+  async function handleCopyExistingKey(row: ApiKeyRow) {
+    if (copyingRowId === row.id) return;
+    setCopyingRowId(row.id);
+    try {
+      const res = await fetch(
+        `/api/developers/keys/${encodeURIComponent(row.id)}/copy`,
+        { method: "POST" }
+      );
+      const data = (await res.json()) as {
+        fullKey?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.fullKey) {
+        throw new Error(data.error || "Não foi possível copiar a chave.");
+      }
+
+      await navigator.clipboard.writeText(data.fullKey);
+      setCopiedRowId(row.id);
+      toast({
+        type: "success",
+        title: "Chave de API copiada",
+        description: `A chave "${row.name}" foi copiada sem ser exibida na tela.`,
+      });
+      window.setTimeout(() => {
+        setCopiedRowId((cur) => (cur === row.id ? null : cur));
+      }, 2000);
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Não foi possível copiar a chave",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCopyingRowId(null);
+    }
   }
 
   async function handleRevoke() {
@@ -276,15 +316,38 @@ export function DevelopersClient() {
                       </td>
                       <td className="px-6 py-3 text-right">
                         {!isRevoked && (
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            label="Revogar chave"
-                            onClick={() => setRevokeTarget(k)}
-                            className="hover:bg-error-soft hover:text-error"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </IconButton>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              label={`Copiar chave ${k.name}`}
+                              disabled={copyingRowId === k.id}
+                              onClick={() => void handleCopyExistingKey(k)}
+                              title={
+                                k.canCopy === false
+                                  ? "Chave antiga (apenas hash salvo — crie uma nova após a migration 0036)"
+                                  : "Copiar chave completa sem exibir na tela"
+                              }
+                            >
+                              {copyingRowId === k.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : copiedRowId === k.id ? (
+                                <Check className="h-4 w-4 text-success" />
+                              ) : (
+                                <Copy className="h-4 w-4" />
+                              )}
+                            </IconButton>
+
+                            <IconButton
+                              size="sm"
+                              variant="ghost"
+                              label="Revogar chave"
+                              onClick={() => setRevokeTarget(k)}
+                              className="hover:bg-error-soft hover:text-error"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </IconButton>
+                          </div>
                         )}
                       </td>
                     </tr>

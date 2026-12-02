@@ -588,6 +588,7 @@ test("Rotação de chaves: dry-run, preservação de timestamps, paginação >1.
   let flowVarsCipherSample: string;
   let flowSigningSecretCipher: string;
   let webhookSecretCipher: string;
+  let apiKeyCipher: string;
   try {
     secretCipher = encryptSecret("bot-token-discord-123");
     aiCipher = encryptSecret("sk-ant-user-byok-key-9999");
@@ -596,6 +597,7 @@ test("Rotação de chaves: dry-run, preservação de timestamps, paginação >1.
     );
     flowSigningSecretCipher = encryptSecret("flsec_segredo_assinatura_fluxos");
     webhookSecretCipher = encryptSecret("whsec_segredo_webhook_saida");
+    apiKeyCipher = encryptSecret("pk_live_1234567890abcdef");
   } finally {
     if (prevEnv === undefined) delete process.env.BOT_TOKENS_ENCRYPTION_KEY;
     else process.env.BOT_TOKENS_ENCRYPTION_KEY = prevEnv;
@@ -618,7 +620,8 @@ test("Rotação de chaves: dry-run, preservação de timestamps, paginação >1.
     | "ai_connections"
     | "flow_sessions"
     | "workspace_flow_settings"
-    | "webhook_endpoints";
+    | "webhook_endpoints"
+    | "api_keys";
 
   const fakeDb: Record<EncryptedTableName, Array<Record<string, unknown>>> = {
     community_secrets: [
@@ -649,6 +652,14 @@ test("Rotação de chaves: dry-run, preservação de timestamps, paginação >1.
         id: "wh-1",
         workspace_id: "ws-1",
         encrypted_secret: webhookSecretCipher,
+        updated_at: originalTimestamp,
+      },
+    ],
+    api_keys: [
+      {
+        id: "ak-1",
+        workspace_id: "ws-1",
+        encrypted_key: apiKeyCipher,
         updated_at: originalTimestamp,
       },
     ],
@@ -754,7 +765,7 @@ test("Rotação de chaves: dry-run, preservação de timestamps, paginação >1.
   assert.equal(res.rotatedFlowSessions, 1250);
   assert.equal(res.rotatedFlowSecrets, 1);
   assert.equal(res.rotatedWebhookSecrets, 1);
-  assert.equal(res.verifiedCount, 1254);
+  assert.equal(res.verifiedCount, 1255);
 
   // flow_sessions NÃO teve atualizado_em alterado (touchTimestamp=false)
   assert.equal(fakeDb.flow_sessions[0].atualizado_em, originalTimestamp);
