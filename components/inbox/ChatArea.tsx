@@ -9,6 +9,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   AlertCircle,
@@ -96,6 +97,13 @@ interface ChatAreaProps {
   ) => Promise<void>;
   onRetryMessage: (msg: InboxMessageRow) => Promise<void>;
   onDeleteMessage: (msg: InboxMessageRow) => Promise<void>;
+  isMultichat?: boolean;
+  isActiveColumn?: boolean;
+  onFocusColumn?: () => void;
+  onCloseColumn?: () => void;
+  draftText?: string;
+  onDraftTextChange?: (next: string) => void;
+  layoutSwitcher?: ReactNode;
   className?: string;
 }
 
@@ -121,13 +129,31 @@ export function ChatArea({
   onSendMessage,
   onRetryMessage,
   onDeleteMessage,
+  isMultichat = false,
+  isActiveColumn = true,
+  onFocusColumn,
+  onCloseColumn,
+  draftText,
+  onDraftTextChange,
+  layoutSwitcher,
   className,
 }: ChatAreaProps) {
   const { toast } = useToast();
 
   const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
   const [inChatSearch, setInChatSearch] = useState("");
-  const [composerText, setComposerText] = useState("");
+  const [internalComposerText, setInternalComposerText] = useState("");
+  const composerText =
+    draftText !== undefined ? draftText : internalComposerText;
+  const setComposerText = (next: string | ((prev: string) => string)) => {
+    const resolved =
+      typeof next === "function" ? next(composerText) : next;
+    if (onDraftTextChange) {
+      onDraftTextChange(resolved);
+    } else {
+      setInternalComposerText(resolved);
+    }
+  };
   const [sending, setSending] = useState(false);
   const [replyTo, setReplyTo] = useState<InboxMessageRow | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -527,15 +553,31 @@ export function ChatArea({
   return (
     <section
       aria-label={`Conversa #${selectedChannel.name}`}
+      onMouseDown={onFocusColumn}
+      onFocusCapture={onFocusColumn}
       className={cn(
         "relative flex h-full min-h-0 flex-1 flex-col bg-surface",
+        isMultichat &&
+          (isActiveColumn
+            ? "ring-1 ring-inset ring-accent/35"
+            : "opacity-[0.98]"),
         className
       )}
     >
       {/* Header da conversa */}
-      <header className="shrink-0 border-b border-border-default bg-primary px-4 py-3 sm:px-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
+      <header
+        className={cn(
+          "shrink-0 border-b border-border-default bg-primary",
+          isMultichat
+            ? cn(
+                "px-3 py-2.5",
+                isActiveColumn && "border-t-2 border-t-accent"
+              )
+            : "px-4 py-3 sm:px-5"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <IconButton
               size="sm"
               variant="secondary"
@@ -547,13 +589,18 @@ export function ChatArea({
             </IconButton>
 
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="flex items-center gap-1 truncate text-lg font-medium text-text-primary">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h2
+                  className={cn(
+                    "flex items-center gap-1 truncate font-medium text-text-primary",
+                    isMultichat ? "text-sm sm:text-base" : "text-lg"
+                  )}
+                >
                   <Hash className="h-4 w-4 shrink-0 text-text-secondary" />
                   <span className="truncate">{selectedChannel.name}</span>
                 </h2>
                 <PlatformBadge platform={selectedCommunity.platform} />
-                {realtimeSubscribed && (
+                {realtimeSubscribed && !isMultichat && (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-[11px] font-medium text-success">
                     <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
                     Ao vivo
@@ -576,12 +623,15 @@ export function ChatArea({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <HelpButton
-              tutorialId="inbox-workflow"
-              variant="icon"
-              label="Como usar a Inbox"
-            />
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {!isMultichat && layoutSwitcher}
+            {!isMultichat && (
+              <HelpButton
+                tutorialId="inbox-workflow"
+                variant="icon"
+                label="Como usar a Inbox"
+              />
+            )}
             <IconButton
               size="sm"
               variant={inChatSearchOpen ? "outline" : "secondary"}
@@ -594,17 +644,33 @@ export function ChatArea({
               <Search className="h-4 w-4" />
             </IconButton>
 
-            <IconButton
-              size="sm"
-              variant={detailsOpen ? "outline" : "secondary"}
-              label={detailsOpen ? "Fechar detalhes" : "Abrir detalhes"}
-              onClick={() => {
-                onToggleDetails();
-                onOpenMobileDetails();
-              }}
-            >
-              <PanelRight className="h-4 w-4" />
-            </IconButton>
+            {!isMultichat && (
+              <IconButton
+                size="sm"
+                variant={detailsOpen ? "outline" : "secondary"}
+                label={detailsOpen ? "Fechar detalhes" : "Abrir detalhes"}
+                onClick={() => {
+                  onToggleDetails();
+                  onOpenMobileDetails();
+                }}
+              >
+                <PanelRight className="h-4 w-4" />
+              </IconButton>
+            )}
+
+            {isMultichat && onCloseColumn && (
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label={`Fechar coluna ${selectedChannel.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseColumn();
+                }}
+              >
+                <X className="h-4 w-4" />
+              </IconButton>
+            )}
           </div>
         </div>
 

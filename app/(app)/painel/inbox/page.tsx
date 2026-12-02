@@ -332,6 +332,7 @@ export default async function InboxPage() {
   return (
     <InboxClient
       userId={ctx.userId}
+      workspaceId={ctx.workspace.id}
       communities={commList}
       initialChannels={enrichedChannels}
       communityStats={communityStats}

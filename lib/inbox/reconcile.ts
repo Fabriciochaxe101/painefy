@@ -453,26 +453,33 @@ export function sortInboxChannels(
 export function mergeInboxChannels(
   prev: InboxChannelListItem[],
   serverChannels: InboxChannelListItem[],
-  selectedChannelId: string | null
+  openChannelIds: string | ReadonlyArray<string> | null
 ): InboxChannelListItem[] {
   const prevById = new Map(prev.map((ch) => [ch.id, ch]));
+  const openSet = new Set(
+    typeof openChannelIds === "string"
+      ? [openChannelIds]
+      : Array.isArray(openChannelIds)
+        ? openChannelIds
+        : []
+  );
 
   const merged = serverChannels.map((srv) => {
     const existing = prevById.get(srv.id);
+    const isOpen = openSet.has(srv.id);
     if (!existing) {
-      return srv.id === selectedChannelId ? { ...srv, unreadCount: 0 } : srv;
+      return isOpen ? { ...srv, unreadCount: 0 } : srv;
     }
 
     const existingTs = getTimeMs(existing.lastActivityAt);
     const serverTs = getTimeMs(srv.lastActivityAt);
     const useExistingActivity = existingTs > serverTs;
 
-    const unreadCount =
-      srv.id === selectedChannelId
-        ? 0
-        : useExistingActivity
-          ? Math.max(existing.unreadCount, srv.unreadCount)
-          : srv.unreadCount;
+    const unreadCount = isOpen
+      ? 0
+      : useExistingActivity
+        ? Math.max(existing.unreadCount, srv.unreadCount)
+        : srv.unreadCount;
 
     return {
       ...srv,

@@ -563,7 +563,7 @@ test("Invariantes de integração no frontend e rotas da Inbox", () => {
   assert.match(inboxClient, /reconcileSingleMessage/);
   assert.match(inboxClient, /reconcileMessageBatch/);
   assert.match(inboxClient, /visibilitychange/);
-  assert.match(inboxClient, /syncSidebar=1/);
+  assert.match(inboxClient, /syncSidebar/);
   assert.match(outboxRoute, /clientMessageId/);
   assert.match(outboxRoute, /saved_message_id/);
   assert.match(messagesRoute, /sidebarChannels/);

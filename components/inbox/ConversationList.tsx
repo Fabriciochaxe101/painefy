@@ -2,7 +2,13 @@
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, Hash, Search } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Columns2,
+  Hash,
+  Search,
+} from "lucide-react";
 import type { Platform } from "@/lib/config";
 import { ROUTES } from "@/lib/routes";
 import type { Community } from "@/lib/types/database";
@@ -19,11 +25,13 @@ interface ConversationListProps {
   communities: Community[];
   channels: InboxChannelListItem[];
   selectedChannelId: string | null;
+  openChannelIds?: string[];
   filter: ChannelFilterTab;
   onFilterChange: (filter: ChannelFilterTab) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectChannel: (channelId: string) => void;
+  onOpenSideBySide?: (channelId: string) => void;
   className?: string;
 }
 
@@ -31,13 +39,19 @@ export function ConversationList({
   communities,
   channels,
   selectedChannelId,
+  openChannelIds,
   filter,
   onFilterChange,
   searchQuery,
   onSearchChange,
   onSelectChannel,
+  onOpenSideBySide,
   className,
 }: ConversationListProps) {
+  const openSet = useMemo(
+    () => new Set(openChannelIds ?? (selectedChannelId ? [selectedChannelId] : [])),
+    [openChannelIds, selectedChannelId]
+  );
   const [collapsedCommunities, setCollapsedCommunities] = useState<
     Record<string, boolean>
   >({});
@@ -446,6 +460,7 @@ export function ConversationList({
                             {!isCatCollapsed &&
                               cat.items.map((ch) => {
                                 const active = ch.id === selectedChannelId;
+                                const isOpenInColumn = openSet.has(ch.id);
                                 const isThreadOrTopic =
                                   ch.type === "thread" || ch.type === "topic";
                                 const previewText = ch.lastMessagePreview
@@ -455,70 +470,101 @@ export function ConversationList({
                                   : "Sem mensagens recentes";
 
                                 return (
-                                  <button
+                                  <div
                                     key={ch.id}
-                                    ref={(el) => {
-                                      if (el) itemRefs.current.set(ch.id, el);
-                                      else itemRefs.current.delete(ch.id);
-                                    }}
-                                    type="button"
-                                    data-channel-id={ch.id}
-                                    onClick={() => onSelectChannel(ch.id)}
                                     className={cn(
-                                      "inbox-transition flex w-full items-start gap-2.5 rounded-2xl px-3 py-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                                      isThreadOrTopic && "pl-6",
+                                      "group inbox-transition relative flex items-center rounded-2xl transition-colors",
                                       active
                                         ? "bg-accent-soft"
-                                        : "hover:bg-surface"
+                                        : isOpenInColumn
+                                          ? "bg-surface ring-1 ring-accent/25"
+                                          : "hover:bg-surface"
                                     )}
                                   >
-                                    <span
+                                    <button
+                                      ref={(el) => {
+                                        if (el) itemRefs.current.set(ch.id, el);
+                                        else itemRefs.current.delete(ch.id);
+                                      }}
+                                      type="button"
+                                      data-channel-id={ch.id}
+                                      onClick={() => onSelectChannel(ch.id)}
                                       className={cn(
-                                        "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl",
-                                        community.platform === "discord"
-                                          ? "bg-discord-soft text-discord"
-                                          : "bg-telegram-soft text-telegram"
+                                        "flex min-w-0 flex-1 items-start gap-2.5 rounded-2xl px-3 py-2.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                                        isThreadOrTopic && "pl-6"
                                       )}
                                     >
-                                      {community.platform === "discord" ? (
-                                        <Hash className="h-3.5 w-3.5" />
-                                      ) : (
-                                        <TelegramIcon className="h-3.5 w-3.5" />
-                                      )}
-                                    </span>
-
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span
-                                          className={cn(
-                                            "truncate text-sm font-medium",
-                                            active
-                                              ? "text-accent-soft-text"
-                                              : "text-text-primary"
-                                          )}
-                                        >
-                                          {ch.name}
-                                        </span>
-                                        <span className="shrink-0 text-[11px] text-text-secondary">
-                                          {formatRelativeTime(ch.lastActivityAt)}
-                                        </span>
-                                      </div>
-
-                                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                                        <p className="truncate text-xs text-text-secondary">
-                                          {previewText}
-                                        </p>
-
-                                        {ch.unreadCount > 0 && (
-                                          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-medium text-text-on-dark">
-                                            {ch.unreadCount > 99
-                                              ? "99+"
-                                              : ch.unreadCount}
-                                          </span>
+                                      <span
+                                        className={cn(
+                                          "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl",
+                                          community.platform === "discord"
+                                            ? "bg-discord-soft text-discord"
+                                            : "bg-telegram-soft text-telegram"
                                         )}
+                                      >
+                                        {community.platform === "discord" ? (
+                                          <Hash className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <TelegramIcon className="h-3.5 w-3.5" />
+                                        )}
+                                      </span>
+
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span
+                                            className={cn(
+                                              "truncate text-sm font-medium",
+                                              active
+                                                ? "text-accent-soft-text"
+                                                : "text-text-primary"
+                                            )}
+                                          >
+                                            {ch.name}
+                                          </span>
+                                          <span className="shrink-0 text-[11px] text-text-secondary">
+                                            {formatRelativeTime(ch.lastActivityAt)}
+                                          </span>
+                                        </div>
+
+                                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                                          <p className="truncate text-xs text-text-secondary">
+                                            {previewText}
+                                          </p>
+
+                                          <div className="flex shrink-0 items-center gap-1">
+                                            {isOpenInColumn && !active && (
+                                              <span
+                                                title="Aberta em coluna ao lado"
+                                                className="h-1.5 w-1.5 rounded-full bg-accent"
+                                              />
+                                            )}
+                                            {ch.unreadCount > 0 && (
+                                              <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-medium text-text-on-dark">
+                                                {ch.unreadCount > 99
+                                                  ? "99+"
+                                                  : ch.unreadCount}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
                                       </div>
-                                    </div>
-                                  </button>
+                                    </button>
+
+                                    {onOpenSideBySide && !isOpenInColumn && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenSideBySide(ch.id);
+                                        }}
+                                        title="Abrir ao lado"
+                                        aria-label={`Abrir ${ch.name} ao lado`}
+                                        className="mr-2 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border-default bg-primary text-text-secondary opacity-0 shadow-[var(--shadow-card)] transition-opacity hover:border-accent/40 hover:text-accent group-hover:opacity-100 group-focus-within:opacity-100 lg:inline-flex cursor-pointer"
+                                      >
+                                        <Columns2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 );
                               })}
                           </div>

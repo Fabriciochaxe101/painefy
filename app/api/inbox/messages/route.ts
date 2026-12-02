@@ -9,16 +9,25 @@ import { sortInboxChannels } from "@/lib/inbox/reconcile";
 import type { InboxChannelListItem } from "@/components/inbox/types";
 import type { Channel } from "@/lib/types/database";
 
+const uuidSchema = z.string().uuid();
+
 const querySchema = z
   .object({
     channelId: z.string().uuid().optional(),
+    channelIds: z.string().max(250).optional(),
     before: z.string().datetime().optional(),
     limit: z.coerce.number().int().min(1).max(100).optional().default(50),
     syncSidebar: z.enum(["0", "1"]).optional().default("0"),
   })
-  .refine((v) => Boolean(v.channelId) || v.syncSidebar === "1", {
-    message: "Informe channelId ou syncSidebar=1.",
-  });
+  .refine(
+    (v) =>
+      Boolean(v.channelId) ||
+      Boolean(v.channelIds?.trim()) ||
+      v.syncSidebar === "1",
+    {
+      message: "Informe channelId, channelIds ou syncSidebar=1.",
+    }
+  );
 
 const MESSAGE_SELECT = `
   id,
@@ -47,6 +56,150 @@ const MESSAGE_SELECT = `
   )
 `;
 
+async function loadChannelMessagesSnapshot(
+  admin: ReturnType<typeof createAdminClient>,
+  channelId: string,
+  limit: number,
+  before?: string
+): Promise<{
+  messages: Array<Record<string, unknown>>;
+  hasMore: boolean;
+  error?: string;
+}> {
+  let msgQuery = admin
+    .from("messages")
+    .select(MESSAGE_SELECT)
+    .eq("channel_id", channelId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (before) {
+    msgQuery = msgQuery.lt("created_at", before);
+  }
+
+  const { data: descRows, error: msgError } = await msgQuery;
+  if (msgError) {
+    return {
+      messages: [],
+      hasMore: false,
+      error: "Erro ao consultar mensagens.",
+    };
+  }
+
+  const rows = (descRows ?? []) as Array<Record<string, unknown>>;
+  let ascRows = [...rows].reverse();
+  const queuedRows: Array<Record<string, unknown>> = [];
+
+  if (!before) {
+    const tenMinAgoIso = new Date(Date.now() - 10 * 60_000).toISOString();
+    const { data: recentOutbox } = await admin
+      .from("outbox")
+      .select("id, community_id, channel_id, payload, status, error, created_at")
+      .eq("channel_id", channelId)
+      .eq("kind", "send")
+      .in("status", ["pending", "processing", "sent"])
+      .gte("created_at", tenMinAgoIso)
+      .order("created_at", { ascending: true });
+
+    const outboxMetaBySavedMsgId = new Map<
+      string,
+      { outboxId: string; clientMessageId?: string }
+    >();
+
+    for (const ob of recentOutbox ?? []) {
+      const pl = (ob.payload as Record<string, unknown>) ?? {};
+      const savedId =
+        typeof pl.saved_message_id === "string" ? pl.saved_message_id : null;
+      const clientMessageId =
+        typeof pl.client_message_id === "string"
+          ? pl.client_message_id
+          : undefined;
+      if (savedId) {
+        outboxMetaBySavedMsgId.set(savedId, {
+          outboxId: ob.id as string,
+          clientMessageId,
+        });
+      }
+    }
+
+    ascRows = ascRows.map((m) => {
+      const meta = outboxMetaBySavedMsgId.get(String(m.id));
+      if (!meta) return m;
+      return {
+        ...m,
+        outboxId: meta.outboxId,
+        ...(meta.clientMessageId
+          ? { clientMessageId: meta.clientMessageId }
+          : {}),
+      };
+    });
+
+    const persistedIds = new Set(ascRows.map((m) => String(m.id)));
+
+    for (const ob of recentOutbox ?? []) {
+      if (ob.status !== "pending" && ob.status !== "processing") {
+        continue;
+      }
+      const pl = (ob.payload as Record<string, unknown>) ?? {};
+      const savedId =
+        typeof pl.saved_message_id === "string" ? pl.saved_message_id : null;
+      if (savedId && persistedIds.has(savedId)) {
+        continue;
+      }
+
+      const obContent = String(pl.content ?? "");
+      const obAttachments = Array.isArray(pl.attachments) ? pl.attachments : [];
+      const clientMessageId =
+        typeof pl.client_message_id === "string"
+          ? pl.client_message_id
+          : undefined;
+
+      const alreadyPersisted =
+        !savedId &&
+        ascRows.some((m) => {
+          if (m.direction !== "out") return false;
+          if (String(m.content ?? "").trim() !== obContent.trim()) return false;
+          const mAttCount = Array.isArray(m.attachments)
+            ? m.attachments.length
+            : 0;
+          if (mAttCount !== obAttachments.length) return false;
+          return (
+            Math.abs(
+              new Date(String(m.created_at)).getTime() -
+                new Date(String(ob.created_at)).getTime()
+            ) < 15_000
+          );
+        });
+
+      if (!alreadyPersisted) {
+        queuedRows.push({
+          id: `outbox-${ob.id}`,
+          outboxId: ob.id,
+          ...(clientMessageId ? { clientMessageId } : {}),
+          community_id: ob.community_id,
+          channel_id: ob.channel_id ?? channelId,
+          identity_id: null,
+          external_message_id: null,
+          content: obContent,
+          attachments: obAttachments,
+          direction: "out",
+          reply_to: typeof pl.reply_to === "string" ? pl.reply_to : null,
+          created_at: ob.created_at,
+          deleted_at: null,
+          identities: null,
+          deliveryStatus: ob.status,
+          deliveryError: ob.error ?? null,
+        });
+      }
+    }
+  }
+
+  return {
+    messages: [...ascRows, ...queuedRows],
+    hasMore: rows.length === limit,
+  };
+}
+
 export async function GET(request: Request) {
   const supabase = await createClient();
   const {
@@ -60,6 +213,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const parsed = querySchema.safeParse({
     channelId: searchParams.get("channelId") || undefined,
+    channelIds: searchParams.get("channelIds") || undefined,
     before: searchParams.get("before") || undefined,
     limit: searchParams.get("limit") || undefined,
     syncSidebar: searchParams.get("syncSidebar") || undefined,
@@ -72,34 +226,67 @@ export async function GET(request: Request) {
     );
   }
 
-  const { channelId, before, limit, syncSidebar } = parsed.data;
+  const { channelId, channelIds: rawChannelIds, before, limit, syncSidebar } =
+    parsed.data;
+
+  const requestedIds: string[] = [];
+  if (rawChannelIds?.trim()) {
+    const seen = new Set<string>();
+    for (const part of rawChannelIds.split(",")) {
+      const clean = part.trim();
+      if (!clean || seen.has(clean)) continue;
+      if (!uuidSchema.safeParse(clean).success) {
+        return NextResponse.json(
+          { error: "Lista de channelIds inválida." },
+          { status: 400 }
+        );
+      }
+      seen.add(clean);
+      requestedIds.push(clean);
+      if (requestedIds.length >= 4) break;
+    }
+  } else if (channelId) {
+    requestedIds.push(channelId);
+  }
+
   const admin = createAdminClient();
-
   let workspaceId: string | undefined;
-  let channelExists = false;
+  const existingChannelIds = new Set<string>();
 
-  if (channelId) {
-    const { data: channel } = await admin
+  if (requestedIds.length > 0) {
+    const { data: channelRows } = await admin
       .from("channels")
       .select("id, community_id, communities!inner(workspace_id)")
-      .eq("id", channelId)
-      .maybeSingle();
+      .in("id", requestedIds);
 
-    if (channel) {
-      channelExists = true;
-      const commRaw = channel.communities as
+    const workspaceIds = new Set<string>();
+    for (const ch of channelRows ?? []) {
+      existingChannelIds.add(ch.id as string);
+      const commRaw = ch.communities as
         | { workspace_id?: string }
         | Array<{ workspace_id?: string }>
         | null;
-      workspaceId = Array.isArray(commRaw)
+      const ws = Array.isArray(commRaw)
         ? commRaw[0]?.workspace_id
         : commRaw?.workspace_id;
-    } else if (syncSidebar !== "1") {
+      if (ws) workspaceIds.add(ws);
+    }
+
+    if (workspaceIds.size > 1) {
+      return NextResponse.json(
+        { error: "Canais de workspaces diferentes não podem ser consultados juntos." },
+        { status: 403 }
+      );
+    }
+
+    if (existingChannelIds.size === 0 && syncSidebar !== "1") {
       return NextResponse.json(
         { error: "Canal não encontrado." },
         { status: 404 }
       );
     }
+
+    workspaceId = Array.from(workspaceIds)[0];
   }
 
   if (!workspaceId) {
@@ -126,133 +313,45 @@ export async function GET(request: Request) {
     );
   }
 
-  let rows: Array<Record<string, unknown>> = [];
-  let ascRows: Array<Record<string, unknown>> = [];
-  const queuedRows: Array<Record<string, unknown>> = [];
+  const validRequestedIds = requestedIds.filter((id) =>
+    existingChannelIds.has(id)
+  );
+  const deletedChannelIds = requestedIds.filter(
+    (id) => !existingChannelIds.has(id)
+  );
 
-  if (channelId && channelExists) {
-    let msgQuery = admin
-      .from("messages")
-      .select(MESSAGE_SELECT)
-      .eq("channel_id", channelId)
-      .order("created_at", { ascending: false })
-      .limit(limit);
+  const messagesByChannel: Record<
+    string,
+    { messages: Array<Record<string, unknown>>; hasMore: boolean }
+  > = {};
 
-    if (before) {
-      msgQuery = msgQuery.lt("created_at", before);
-    }
+  if (validRequestedIds.length > 0) {
+    const results = await Promise.all(
+      validRequestedIds.map(async (id) => ({
+        id,
+        res: await loadChannelMessagesSnapshot(
+          admin,
+          id,
+          limit,
+          validRequestedIds.length === 1 ? before : undefined
+        ),
+      }))
+    );
 
-    const { data: descRows, error: msgError } = await msgQuery;
-    if (msgError) {
-      return NextResponse.json(
-        { error: "Erro ao consultar mensagens." },
-        { status: 500 }
-      );
-    }
-
-    rows = (descRows ?? []) as Array<Record<string, unknown>>;
-    ascRows = [...rows].reverse();
-
-    if (!before) {
-      const tenMinAgoIso = new Date(Date.now() - 10 * 60_000).toISOString();
-      const { data: recentOutbox } = await admin
-        .from("outbox")
-        .select("id, community_id, channel_id, payload, status, error, created_at")
-        .eq("channel_id", channelId)
-        .eq("kind", "send")
-        .in("status", ["pending", "processing", "sent"])
-        .gte("created_at", tenMinAgoIso)
-        .order("created_at", { ascending: true });
-
-      const outboxMetaBySavedMsgId = new Map<
-        string,
-        { outboxId: string; clientMessageId?: string }
-      >();
-
-      for (const ob of recentOutbox ?? []) {
-        const pl = (ob.payload as Record<string, unknown>) ?? {};
-        const savedId =
-          typeof pl.saved_message_id === "string" ? pl.saved_message_id : null;
-        const clientMessageId =
-          typeof pl.client_message_id === "string"
-            ? pl.client_message_id
-            : undefined;
-        if (savedId) {
-          outboxMetaBySavedMsgId.set(savedId, {
-            outboxId: ob.id as string,
-            clientMessageId,
-          });
-        }
+    for (const item of results) {
+      if (item.res.error) {
+        return NextResponse.json({ error: item.res.error }, { status: 500 });
       }
-
-      ascRows = ascRows.map((m) => {
-        const meta = outboxMetaBySavedMsgId.get(String(m.id));
-        if (!meta) return m;
-        return {
-          ...m,
-          outboxId: meta.outboxId,
-          ...(meta.clientMessageId
-            ? { clientMessageId: meta.clientMessageId }
-            : {}),
-        };
-      });
-
-      const persistedIds = new Set(ascRows.map((m) => String(m.id)));
-
-      for (const ob of recentOutbox ?? []) {
-        if (ob.status !== "pending" && ob.status !== "processing") {
-          continue;
-        }
-        const pl = (ob.payload as Record<string, unknown>) ?? {};
-        const savedId =
-          typeof pl.saved_message_id === "string" ? pl.saved_message_id : null;
-        if (savedId && persistedIds.has(savedId)) {
-          continue;
-        }
-
-        const obContent = String(pl.content ?? "");
-        const obAttachments = Array.isArray(pl.attachments) ? pl.attachments : [];
-        const clientMessageId =
-          typeof pl.client_message_id === "string"
-            ? pl.client_message_id
-            : undefined;
-
-        const alreadyPersisted = !savedId && ascRows.some((m) => {
-          if (m.direction !== "out") return false;
-          if (String(m.content ?? "").trim() !== obContent.trim()) return false;
-          const mAttCount = Array.isArray(m.attachments) ? m.attachments.length : 0;
-          if (mAttCount !== obAttachments.length) return false;
-          return (
-            Math.abs(
-              new Date(String(m.created_at)).getTime() -
-                new Date(String(ob.created_at)).getTime()
-            ) < 15_000
-          );
-        });
-
-        if (!alreadyPersisted) {
-          queuedRows.push({
-            id: `outbox-${ob.id}`,
-            outboxId: ob.id,
-            ...(clientMessageId ? { clientMessageId } : {}),
-            community_id: ob.community_id,
-            channel_id: ob.channel_id ?? channelId,
-            identity_id: null,
-            external_message_id: null,
-            content: obContent,
-            attachments: obAttachments,
-            direction: "out",
-            reply_to: typeof pl.reply_to === "string" ? pl.reply_to : null,
-            created_at: ob.created_at,
-            deleted_at: null,
-            identities: null,
-            deliveryStatus: ob.status,
-            deliveryError: ob.error ?? null,
-          });
-        }
-      }
+      messagesByChannel[item.id] = {
+        messages: item.res.messages,
+        hasMore: item.res.hasMore,
+      };
     }
   }
+
+  const primaryId = channelId ?? validRequestedIds[0];
+  const primaryResult = primaryId ? messagesByChannel[primaryId] : undefined;
+  const openChannelSet = new Set(validRequestedIds);
 
   let channelSummaries:
     | Array<{
@@ -363,7 +462,7 @@ export async function GET(request: Request) {
             });
           }
 
-          if (r.direction === "in" && chId !== channelId) {
+          if (r.direction === "in" && !openChannelSet.has(chId)) {
             const lastReadMs = readMap.get(chId) ?? 0;
             const msgMs = new Date(r.created_at as string).getTime();
             if (msgMs > lastReadMs) {
@@ -406,9 +505,13 @@ export async function GET(request: Request) {
   }
 
   return NextResponse.json({
-    messages: [...ascRows, ...queuedRows],
-    hasMore: rows.length === limit,
-    ...(channelId && !channelExists ? { channelDeleted: true } : {}),
+    messages: primaryResult?.messages ?? [],
+    hasMore: primaryResult?.hasMore ?? false,
+    ...(Object.keys(messagesByChannel).length > 0 ? { messagesByChannel } : {}),
+    ...(deletedChannelIds.length > 0 ? { deletedChannelIds } : {}),
+    ...(channelId && deletedChannelIds.includes(channelId)
+      ? { channelDeleted: true }
+      : {}),
     ...(channelSummaries ? { channelSummaries } : {}),
     ...(sidebarChannels ? { channels: sidebarChannels } : {}),
   });
