@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Columns2, Hash, PanelRight, X } from "lucide-react";
+import { Columns2, Hash, Keyboard, PanelRight, X } from "lucide-react";
 import type {
   Channel,
   Community,
@@ -140,6 +140,9 @@ export function InboxClient({
 
   const [selectedIdentity, setSelectedIdentity] =
     useState<InboxIdentitySummary | null>(null);
+  const [keyboardChannelId, setKeyboardChannelId] = useState<string | null>(
+    null
+  );
 
   const multichatRef = useRef(multichat);
   multichatRef.current = multichat;
@@ -178,6 +181,7 @@ export function InboxClient({
     setHasMoreByChannel({});
     setDraftsByChannel({});
     setSelectedIdentity(null);
+    setKeyboardChannelId(null);
     setPrefsHydrated(false);
 
     const validIds = new Set(seedChannels.map((c) => c.id));
@@ -269,6 +273,14 @@ export function InboxClient({
 
   const selectedStats = selectedCommunity
     ? statsMap.get(selectedCommunity.id) ?? null
+    : null;
+
+  const keyboardChannel = useMemo(
+    () => (keyboardChannelId ? channelMap.get(keyboardChannelId) ?? null : null),
+    [channelMap, keyboardChannelId]
+  );
+  const keyboardCommunity = keyboardChannel
+    ? communityMap.get(keyboardChannel.community_id) ?? null
     : null;
 
   const markChannelsAsRead = useCallback(
@@ -1205,6 +1217,7 @@ export function InboxClient({
   function handleCloseColumn(channelId: string) {
     setMultichat((prev) => closeChannelColumn(prev, channelId));
     setSelectedIdentity(null);
+    setKeyboardChannelId((prev) => (prev === channelId ? null : prev));
   }
 
   function handleChangeLayoutCount(nextCount: MultichatLayoutCount) {
@@ -1314,6 +1327,20 @@ export function InboxClient({
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
                     <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
                     Ao vivo
+                  </span>
+                )}
+                {keyboardChannel && keyboardCommunity && (
+                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent-soft-text">
+                    <Keyboard className="h-3 w-3 shrink-0 text-accent" />
+                    <span className="shrink-0">Teclado em:</span>
+                    {keyboardCommunity.platform === "discord" ? (
+                      <DiscordIcon className="h-3 w-3 shrink-0 text-discord" />
+                    ) : (
+                      <TelegramIcon className="h-3 w-3 shrink-0 text-telegram" />
+                    )}
+                    <span className="max-w-[180px] truncate font-semibold">
+                      #{keyboardChannel.name}
+                    </span>
                   </span>
                 )}
               </div>
@@ -1478,6 +1505,11 @@ export function InboxClient({
                       prev[chId] === nextText
                         ? prev
                         : { ...prev, [chId]: nextText }
+                    )
+                  }
+                  onComposerFocusChange={(focused) =>
+                    setKeyboardChannelId((prev) =>
+                      focused ? chId : prev === chId ? null : prev
                     )
                   }
                   layoutSwitcher={!isMultichat ? layoutSwitcher : undefined}

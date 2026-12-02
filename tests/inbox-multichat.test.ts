@@ -338,6 +338,9 @@ test("Multichat 14 & 15: invariantes de responsividade, assinatura compartilhada
   assert.match(convList, /Abrir ao lado/);
   assert.match(convList, /onOpenSideBySide/);
   assert.match(chatArea, /onCloseColumn/);
+  assert.match(chatArea, /Teclado aqui/);
+  assert.match(chatArea, /onComposerFocusChange/);
+  assert.match(inboxClient, /Teclado em:/);
 
   // Envio vinculado explicitamente a targetChannelId / targetCommunity.id
   assert.match(inboxClient, /channelId:\s*targetChannelId/);

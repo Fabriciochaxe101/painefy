@@ -20,6 +20,7 @@ import {
   Copy,
   FileText,
   Hash,
+  Keyboard,
   Languages,
   Loader2,
   MessageSquare,
@@ -42,7 +43,7 @@ import type {
 } from "@/lib/types/database";
 import { cn } from "@/lib/utils";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Badge, PlatformBadge } from "@/components/ui/Badge";
+import { Badge, DiscordIcon, PlatformBadge, TelegramIcon } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
@@ -103,6 +104,7 @@ interface ChatAreaProps {
   onCloseColumn?: () => void;
   draftText?: string;
   onDraftTextChange?: (next: string) => void;
+  onComposerFocusChange?: (focused: boolean) => void;
   layoutSwitcher?: ReactNode;
   className?: string;
 }
@@ -135,6 +137,7 @@ export function ChatArea({
   onCloseColumn,
   draftText,
   onDraftTextChange,
+  onComposerFocusChange,
   layoutSwitcher,
   className,
 }: ChatAreaProps) {
@@ -155,6 +158,7 @@ export function ChatArea({
     }
   };
   const [sending, setSending] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [replyTo, setReplyTo] = useState<InboxMessageRow | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -1335,6 +1339,28 @@ export function ChatArea({
           </div>
         )}
 
+        {composerFocused && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-2 flex items-center justify-between gap-2 rounded-full border border-accent/40 bg-accent-soft px-3 py-1 text-[11px] font-medium text-accent-soft-text"
+          >
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Keyboard className="h-3.5 w-3.5 shrink-0 text-accent" />
+              {selectedCommunity.platform === "discord" ? (
+                <DiscordIcon className="h-3.5 w-3.5 shrink-0 text-discord" />
+              ) : (
+                <TelegramIcon className="h-3.5 w-3.5 shrink-0 text-telegram" />
+              )}
+              <span className="truncate">
+                Teclado aqui · Enviando para{" "}
+                <strong>#{selectedChannel.name}</strong> ({selectedCommunity.name})
+              </span>
+            </span>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
+          </div>
+        )}
+
         <div className="relative rounded-2xl border border-border-default bg-surface px-3.5 py-2.5 focus-within:border-accent focus-within:bg-primary focus-within:ring-2 focus-within:ring-accent/20">
           {emojiOpen && (
             <div className="absolute bottom-full left-0 mb-2 flex flex-wrap gap-1 rounded-2xl border border-border-default bg-primary p-2 shadow-[var(--shadow-modal)]">
@@ -1410,6 +1436,14 @@ export function ChatArea({
               rows={1}
               value={composerText}
               onChange={(e) => setComposerText(e.target.value)}
+              onFocus={() => {
+                setComposerFocused(true);
+                onComposerFocusChange?.(true);
+              }}
+              onBlur={() => {
+                setComposerFocused(false);
+                onComposerFocusChange?.(false);
+              }}
               onKeyDown={handleTextareaKeyDown}
               onPaste={handleTextareaPaste}
               placeholder={`Responder em #${selectedChannel.name}...`}
@@ -1431,8 +1465,17 @@ export function ChatArea({
           </div>
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-text-secondary">
-          <span>Enter para enviar · Shift+Enter para nova linha</span>
+        <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-text-secondary">
+          <span
+            className={cn(
+              "truncate",
+              composerFocused && "font-medium text-accent-soft-text"
+            )}
+          >
+            {composerFocused
+              ? `Enter envia agora para #${selectedChannel.name} · Shift+Enter para nova linha`
+              : "Enter para enviar · Shift+Enter para nova linha"}
+          </span>
           {composerText.length >= charWarnThreshold && (
             <span
               className={
