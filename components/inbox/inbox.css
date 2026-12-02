@@ -1,0 +1,47 @@
+/* Barra de rolagem fina e transições exclusivas da tela /inbox */
+.inbox-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}
+
+.inbox-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.inbox-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.inbox-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border-default);
+  border-radius: 9999px;
+}
+
+.inbox-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border-strong);
+}
+
+@keyframes inbox-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.inbox-msg-enter {
+  animation: inbox-msg-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inbox-msg-enter {
+    animation: none;
+  }
+  .inbox-transition {
+    transition: none !important;
+  }
+}

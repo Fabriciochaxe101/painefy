@@ -1,0 +1,21 @@
+services:
+  painefy-worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: painefy-worker
+    restart: unless-stopped
+    env_file:
+      - ./worker/.env
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const fs=require('fs'),os=require('os'),p=require('path');const f=process.env.WORKER_HEARTBEAT_FILE||p.join(os.tmpdir(),'painefy-worker-alive');const s=fs.statSync(f);if(Date.now()-s.mtimeMs>90000)process.exit(1);"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s

@@ -1,0 +1,167 @@
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+
+:root {
+  --bg-primary: #ffffff;
+  --bg-surface: #f7f8fa;
+  --bg-secondary: #eef0f3;
+  --bg-secondary-hover: #e3e6eb;
+  --bg-cta-dark: #0a0b0d;
+  --bg-cta-dark-hover: #1e2025;
+  --text-primary: #0a0b0d;
+  --text-secondary: #5b616e;
+  --text-on-dark: #ffffff;
+  --text-on-dark-muted: rgba(255, 255, 255, 0.8);
+  --border-default: #dee1e6;
+  --border-strong: #c8cdd5;
+  --accent-primary: #0052ff;
+  --accent-hover: #0a46d6;
+  --accent-soft: #eaf0ff;
+  --accent-soft-text: #0052ff;
+  --hero-gradient-from: #0052ff;
+  --hero-gradient-to: #001a6e;
+  --success: #05b169;
+  --success-soft: rgba(5, 177, 105, 0.12);
+  --error: #cf202f;
+  --error-soft: rgba(207, 32, 47, 0.12);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --discord: #5865f2;
+  --discord-soft: rgba(88, 101, 242, 0.12);
+  --telegram: #229ed9;
+  --telegram-soft: rgba(34, 158, 217, 0.12);
+  --overlay: rgba(10, 11, 13, 0.45);
+  --shadow-card: 0 1px 2px rgba(10, 11, 13, 0.03);
+  --shadow-modal: 0 24px 48px rgba(10, 11, 13, 0.16);
+}
+
+.dark {
+  --bg-primary: #0a0b0d;
+  --bg-surface: #14161a;
+  --bg-secondary: #1d2026;
+  --bg-secondary-hover: #262a32;
+  --bg-cta-dark: #14161a;
+  --bg-cta-dark-hover: #1d2026;
+  --text-primary: #f5f7fa;
+  --text-secondary: #9aa1ad;
+  --text-on-dark: #ffffff;
+  --text-on-dark-muted: rgba(255, 255, 255, 0.78);
+  --border-default: #23262b;
+  --border-strong: #32363e;
+  --accent-primary: #0052ff;
+  --accent-hover: #266bff;
+  --accent-soft: rgba(0, 82, 255, 0.15);
+  --accent-soft-text: #6b9bff;
+  --hero-gradient-from: #0052ff;
+  --hero-gradient-to: #001a6e;
+  --success: #16c784;
+  --success-soft: rgba(22, 199, 132, 0.15);
+  --error: #f04452;
+  --error-soft: rgba(240, 68, 82, 0.15);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.15);
+  --discord: #7983f5;
+  --discord-soft: rgba(121, 131, 245, 0.16);
+  --telegram: #38b0e8;
+  --telegram-soft: rgba(56, 176, 232, 0.16);
+  --overlay: rgba(0, 0, 0, 0.65);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-modal: 0 24px 48px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border-default);
+}
+
+html,
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Mantém fundo e cor de texto do tema no autofill do navegador (claro e escuro) */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus,
+textarea:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-surface) inset !important;
+  box-shadow: 0 0 0 1000px var(--bg-surface) inset !important;
+  -webkit-text-fill-color: var(--text-primary) !important;
+  caret-color: var(--text-primary);
+  transition: background-color 999999s ease-in-out 0s;
+}
+
+.heading-hero {
+  font-family: var(--font-inter-tight), var(--font-inter), sans-serif;
+  font-size: clamp(2rem, 3.2vw, 3.25rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+
+.heading-page {
+  font-family: var(--font-inter-tight), var(--font-inter), sans-serif;
+  font-size: clamp(2rem, 3vw, 2.5rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+
+.heading-section {
+  font-family: var(--font-inter-tight), var(--font-inter), sans-serif;
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+
+@media (max-height: 820px) {
+  .login-mini-features {
+    display: none;
+  }
+}
+
+@keyframes pulse-skeleton {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-skeleton {
+  animation: pulse-skeleton 1.6s ease-in-out infinite;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

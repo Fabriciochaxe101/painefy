@@ -1,0 +1,43 @@
+name: CI — Painefy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies (panel & worker)
+        run: |
+          npm ci
+          npm --prefix worker ci
+
+      - name: Typecheck panel & worker
+        run: |
+          npm run typecheck
+          npm --prefix worker run typecheck
+
+      - name: Lint panel
+        run: npm run lint
+
+      - name: Run automated tests & RLS audit
+        run: |
+          npm test
+          npm run test:rls:static
+
+      - name: Build worker & Next.js app
+        env:
+          SKIP_ENV_VALIDATION: "1"
+        run: |
+          npm --prefix worker run build
+          npm run build
