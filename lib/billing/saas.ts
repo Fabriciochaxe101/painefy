@@ -171,12 +171,16 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
       .toISOString()
       .slice(0, 10);
 
-    // Assinatura recorrente no Asaas
+    // Assinatura recorrente no Asaas: para Cartão sem coleta PCI no app, usamos UNDEFINED
+    // para que a primeira cobrança gere invoiceUrl segura hospedada pelo Asaas.
+    const asaasBillingType =
+      input.billingType === "CREDIT_CARD" ? "UNDEFINED" : input.billingType;
+
     const subscription = await this.req<{ id: string }>("/subscriptions", {
       method: "POST",
       body: JSON.stringify({
         customer: customerId,
-        billingType: input.billingType,
+        billingType: asaasBillingType,
         value: Number((amountCents / 100).toFixed(2)),
         nextDueDate,
         cycle: input.billingCycle === "yearly" ? "YEARLY" : "MONTHLY",

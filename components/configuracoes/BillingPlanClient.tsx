@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import QRCode from "qrcode";
 import {
   AlertTriangle,
   Check,
@@ -8,6 +9,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  QrCode,
   XCircle,
 } from "lucide-react";
 import {
@@ -132,25 +134,76 @@ export function BillingPlanClient() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0]);
   const [canceling, setCanceling] = useState(false);
+  const [pixQrDataUrl, setPixQrDataUrl] = useState<string | null>(null);
 
-  async function loadBilling() {
+  const loadBilling = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      const res = await fetch("/api/billing/subscription");
+      if (!silent) setLoading(true);
+      const res = await fetch("/api/billing/subscription", { cache: "no-store" });
       if (!res.ok) return;
       const json = (await res.json()) as BillingPayload;
       setData(json);
-      setBillingName(json.subscription.billing_name ?? "");
-      setBillingTaxId(json.subscription.billing_tax_id ?? "");
-      setBillingEmail(json.subscription.billing_email ?? "");
+      if (!silent) {
+        setBillingName(json.subscription.billing_name ?? "");
+        setBillingTaxId(json.subscription.billing_tax_id ?? "");
+        setBillingEmail(json.subscription.billing_email ?? "");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void loadBilling();
-  }, []);
+  }, [loadBilling]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadBilling(true);
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [loadBilling]);
+
+  const hasPendingInvoice = Boolean(data?.pendingInvoice);
+  useEffect(() => {
+    if (!hasPendingInvoice) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadBilling(true);
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingInvoice, loadBilling]);
+
+  const pendingPixPayload = data?.pendingInvoice?.pix_qr_code?.trim() ?? "";
+  useEffect(() => {
+    let cancelled = false;
+    if (!pendingPixPayload) {
+      setPixQrDataUrl(null);
+      return;
+    }
+    QRCode.toDataURL(pendingPixPayload, {
+      width: 176,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    })
+      .then((url) => {
+        if (!cancelled) setPixQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPixQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingPixPayload]);
 
   async function handleSubscribe(plan: "creator" | "pro") {
     if (!billingName.trim() || !billingTaxId.trim() || !billingEmail.trim()) {
@@ -367,7 +420,11 @@ export function BillingPlanClient() {
                     size="sm"
                     rightIcon={<ExternalLink className="h-3.5 w-3.5" />}
                   >
-                    Pagar fatura
+                    {pendingInvoice.billing_type === "CREDIT_CARD"
+                      ? "Pagar com cartão"
+                      : pendingInvoice.billing_type === "BOLETO"
+                        ? "Abrir boleto"
+                        : "Pagar fatura"}
                   </Button>
                 </a>
               )}
@@ -385,25 +442,63 @@ export function BillingPlanClient() {
             </div>
           </div>
 
-          {pendingInvoice.pix_qr_code && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-default bg-primary p-3.5">
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-text-secondary">
-                  Pix Copia e Cola
-                </p>
-                <p className="mt-1 truncate font-mono text-xs text-text-primary">
-                  {pendingInvoice.pix_qr_code}
-                </p>
+          {pendingInvoice.pix_qr_code ? (
+            <div className="flex flex-col gap-4 rounded-2xl border border-border-default bg-primary p-4 sm:flex-row sm:items-center">
+              <div className="flex h-40 w-40 shrink-0 items-center justify-center self-center rounded-2xl border border-border-default bg-white p-2.5 sm:self-auto">
+                {pixQrDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={pixQrDataUrl}
+                    alt="QR Code Pix"
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <QrCode className="h-10 w-10 text-neutral-400" />
+                )}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Copy className="h-3.5 w-3.5" />}
-                onClick={() => void copyPixCode(pendingInvoice.pix_qr_code!)}
-              >
-                Copiar Pix
-              </Button>
+
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-text-secondary">
+                    QR Code e Pix Copia e Cola
+                  </p>
+                  <p className="mt-0.5 text-xs text-text-secondary">
+                    Escaneie o QR Code no aplicativo do seu banco ou copie o código abaixo. A liberação ocorre automaticamente.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-default bg-surface px-3 py-2">
+                  <p className="min-w-0 flex-1 truncate font-mono text-xs text-text-primary">
+                    {pendingInvoice.pix_qr_code}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Copy className="h-3.5 w-3.5" />}
+                    onClick={() => void copyPixCode(pendingInvoice.pix_qr_code!)}
+                  >
+                    Copiar Pix
+                  </Button>
+                </div>
+              </div>
             </div>
+          ) : (
+            pendingInvoice.invoice_url && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-default bg-primary p-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-text-secondary">
+                    {pendingInvoice.billing_type === "CREDIT_CARD"
+                      ? "Pagamento com Cartão de Crédito"
+                      : "Pagamento da Fatura"}
+                  </p>
+                  <p className="mt-1 text-xs text-text-secondary">
+                    {pendingInvoice.billing_type === "CREDIT_CARD"
+                      ? 'Clique em "Pagar com cartão" para inserir os dados do cartão com segurança na página da fatura (Asaas). Após a aprovação, o plano ativa automaticamente.'
+                      : "Abra a fatura no botão acima para concluir o pagamento e liberar o plano automaticamente."}
+                  </p>
+                </div>
+              </div>
+            )
           )}
         </Card>
       )}
@@ -559,6 +654,14 @@ export function BillingPlanClient() {
               </select>
             </div>
           </div>
+
+          <p className="text-xs text-text-secondary">
+            {billingType === "CREDIT_CARD"
+              ? 'No cartão, após clicar em assinar, clique em "Pagar com cartão" para preencher os dados com segurança no checkout hospedado do Asaas.'
+              : billingType === "BOLETO"
+                ? "No boleto, o link da fatura para pagamento fica disponível logo após clicar em assinar."
+                : "No Pix, o QR Code e o código Copia e Cola aparecem imediatamente abaixo após clicar em assinar."}
+          </p>
 
           <div className="space-y-3">
             {PLAN_LIST.filter((p) => p.id !== "free").map((plan) => {
