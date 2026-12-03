@@ -42,11 +42,20 @@ export interface DiscordGuildSnapshot {
   botTopPosition: number;
   botPermissions: {
     isAdmin: boolean;
+    canViewChannels: boolean;
     canManageChannels: boolean;
     canManageRoles: boolean;
     canManageGuild: boolean;
+    canViewAuditLog: boolean;
+    canCreateInvite: boolean;
+    canKickMembers: boolean;
+    canBanMembers: boolean;
+    canModerateMembers: boolean;
     canSendMessages: boolean;
+    canSendInThreads: boolean;
     canEmbedLinks: boolean;
+    canManageMessages: boolean;
+    canReadMessageHistory: boolean;
   };
   roles: DiscordSnapshotRole[];
   channels: DiscordSnapshotChannel[];
@@ -248,11 +257,20 @@ export async function fetchDiscordGuildSnapshot(
     botTopPosition,
     botPermissions: {
       isAdmin,
+      canViewChannels: hasPerm(DISCORD_PERM.VIEW_CHANNEL),
       canManageChannels: hasPerm(DISCORD_PERM.MANAGE_CHANNELS),
       canManageRoles: hasPerm(DISCORD_PERM.MANAGE_ROLES),
       canManageGuild: hasPerm(DISCORD_PERM.MANAGE_GUILD),
+      canViewAuditLog: hasPerm(DISCORD_PERM.VIEW_AUDIT_LOG),
+      canCreateInvite: hasPerm(DISCORD_PERM.CREATE_INSTANT_INVITE),
+      canKickMembers: hasPerm(DISCORD_PERM.KICK_MEMBERS),
+      canBanMembers: hasPerm(DISCORD_PERM.BAN_MEMBERS),
+      canModerateMembers: hasPerm(DISCORD_PERM.MODERATE_MEMBERS),
       canSendMessages: hasPerm(DISCORD_PERM.SEND_MESSAGES),
+      canSendInThreads: hasPerm(DISCORD_PERM.SEND_MESSAGES_IN_THREADS),
       canEmbedLinks: hasPerm(DISCORD_PERM.EMBED_LINKS),
+      canManageMessages: hasPerm(DISCORD_PERM.MANAGE_MESSAGES),
+      canReadMessageHistory: hasPerm(DISCORD_PERM.READ_MESSAGE_HISTORY),
     },
     roles: rawRoles.map((r) => ({
       id: r.id,

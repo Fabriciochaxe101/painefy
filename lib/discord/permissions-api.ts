@@ -249,15 +249,21 @@ export async function runFullDiscordPermissionsDiagnosis(
     });
   }
 
-  // 2) Permissões essenciais do bot no servidor
+  // 2) Permissões essenciais do bot no servidor (nomes exatos do Discord PT-BR)
   const requiredMap = [
-    { key: "VIEW_CHANNEL", label: "Ver Canais", features: ["Inbox", "Monitoramento"], sev: "critical" as const },
-    { key: "SEND_MESSAGES", label: "Enviar Mensagens", features: ["Inbox", "Comandos", "Automações", "Fluxos"], sev: "critical" as const },
-    { key: "READ_MESSAGE_HISTORY", label: "Ver Histórico", features: ["Inbox", "Respostas citadas"], sev: "warning" as const },
-    { key: "MANAGE_MESSAGES", label: "Gerenciar Mensagens", features: ["Apagar mensagens", "Anti-spam"], sev: "warning" as const },
-    { key: "MANAGE_ROLES", label: "Gerenciar Cargos", features: ["Cargos automáticos", "Editor de cargos"], sev: "warning" as const },
-    { key: "MANAGE_CHANNELS", label: "Gerenciar Canais", features: ["Tickets", "Montador IA", "Editor de canais"], sev: "warning" as const },
-    { key: "MODERATE_MEMBERS", label: "Castigar Membros (Timeout)", features: ["Moderação no Inbox/CRM"], sev: "warning" as const },
+    { key: "VIEW_CHANNEL", label: "Ver canais", features: ["Inbox", "Monitoramento"], sev: "critical" as const },
+    { key: "SEND_MESSAGES", label: "Enviar mensagens e criar postagens", features: ["Inbox", "Comandos", "Automações", "Fluxos"], sev: "critical" as const },
+    { key: "SEND_MESSAGES_IN_THREADS", label: "Enviar mensagens em tópicos e postagens", features: ["Tópicos e fóruns"], sev: "warning" as const },
+    { key: "EMBED_LINKS", label: "Inserir links", features: ["Embeds de regras e comandos"], sev: "warning" as const },
+    { key: "READ_MESSAGE_HISTORY", label: "Ver histórico de mensagens", features: ["Inbox", "Respostas citadas"], sev: "warning" as const },
+    { key: "MANAGE_MESSAGES", label: "Gerenciar mensagens", features: ["Apagar mensagens", "Anti-spam"], sev: "warning" as const },
+    { key: "MANAGE_ROLES", label: "Gerenciar cargos", features: ["Cargos automáticos", "Editor de cargos", "Montador IA"], sev: "warning" as const },
+    { key: "MANAGE_CHANNELS", label: "Gerenciar canais", features: ["Tickets", "Montador IA", "Editor de canais"], sev: "warning" as const },
+    { key: "MANAGE_GUILD", label: "Gerenciar servidor", features: ["Montador IA (nível de verificação/canal do sistema)"], sev: "warning" as const },
+    { key: "CREATE_INSTANT_INVITE", label: "Criar convite", features: ["Saúde do bot"], sev: "warning" as const },
+    { key: "KICK_MEMBERS", label: "Expulsar, aprovar e rejeitar membros", features: ["Moderação no Inbox/CRM"], sev: "warning" as const },
+    { key: "BAN_MEMBERS", label: "Banir membros", features: ["Moderação no Inbox/CRM"], sev: "warning" as const },
+    { key: "MODERATE_MEMBERS", label: "Membros de castigo", features: ["Moderação no Inbox/CRM"], sev: "warning" as const },
   ];
 
   const missingGlobal: string[] = [];
@@ -362,12 +368,12 @@ export async function runFullDiscordPermissionsDiagnosis(
       code: "audit_log_denied",
       title: "Sem acesso ao Registro de Auditoria do Discord",
       description:
-        "A permissão \"Ver Registro de Auditoria\" está desativada para o bot.",
+        'A permissão "Ver o registro de auditoria" está desativada para o bot.',
       affectedFeatures: ["Auditoria de eventos no Discord"],
       severity: "info",
       status: "issue",
       recommendedFix:
-        "Ative \"Ver Registro de Auditoria\" no cargo do bot caso queira consultar auditoria do servidor.",
+        'Ative "Ver o registro de auditoria" dentro do Discord (Configurações do Servidor → Cargos → cargo do bot) caso queira consultar auditoria do servidor.',
       tutorialId: "discord-permissions-diagnose",
       stepIndex: 1,
     });

@@ -146,54 +146,83 @@ export default function AiDocsPage() {
             Permissões necessárias nos bots e significado de status
           </h2>
           <p className="text-sm text-text-secondary">
-            Quando você conecta uma IA via MCP ou usa o Montador de Servidor, os limites exibidos dependem do status do worker e das permissões concedidas ao bot dentro do Discord ou Telegram.
+            Os nomes abaixo são exatamente os mesmos que aparecem dentro do aplicativo do Discord (em{" "}
+            <strong className="text-text-primary">
+              Configurações do Servidor → Cargos → cargo do bot → Permissões
+            </strong>
+            ). No Painefy, você também tem um{" "}
+            <strong className="text-text-primary">espelho visual em tempo real</strong> em{" "}
+            <code className="text-text-primary">Comunidades → Permissões &amp; Segurança</code>{" "}
+            mostrando quais chaves já estão ativas e quais faltam.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div className="space-y-3 rounded-xl border border-border-default bg-surface p-4 text-xs">
             <p className="text-sm font-semibold text-text-primary">
-              Discord · Permissões base &amp; moderação
+              Permissões gerais do servidor
             </p>
             <ul className="space-y-1.5 text-text-secondary">
               <li>
-                <strong className="text-text-primary">Ver canais</strong> (<code>1024</code>) e{" "}
-                <strong className="text-text-primary">Ver histórico</strong> (<code>65536</code>): leitura de canais e mensagens no Inbox/MCP.
+                <strong className="text-text-primary">Ver canais</strong> (<code>1024</code>): visualizar canais e monitorar eventos.
               </li>
               <li>
-                <strong className="text-text-primary">Enviar mensagens</strong> (<code>2048</code>) e{" "}
-                <strong className="text-text-primary">Inserir links / Embeds</strong> (<code>16384</code>): envio de respostas, comandos e avisos formatados.
+                <strong className="text-text-primary">Gerenciar canais</strong> (<code>16</code>): criar, editar ou excluir categorias e canais no Montador IA / MCP e Tickets.
               </li>
               <li>
-                <strong className="text-text-primary">Gerenciar mensagens</strong> (<code>8192</code>): apagar mensagens pelo Inbox, anti-spam ou MCP.
+                <strong className="text-text-primary">Gerenciar cargos</strong> (<code>268435456</code>): criar cargos, definir permissões por canal e aplicar automações/hooks.
               </li>
               <li>
-                <strong className="text-text-primary">Expulsar</strong> (<code>2</code>),{" "}
-                <strong className="text-text-primary">Banir</strong> (<code>4</code>) e{" "}
-                <strong className="text-text-primary">Silenciar / Timeout</strong> (<code>1099511627776</code>): moderação ativa.
+                <strong className="text-text-primary">Ver o registro de auditoria</strong> (<code>128</code>): opcional para consultar eventos de auditoria do Discord.
               </li>
               <li>
-                <strong className="text-text-primary">Criar convite</strong> (<code>1</code>): verificação completa de saúde do bot.
+                <strong className="text-text-primary">Gerenciar servidor</strong> (<code>32</code>): alterar nível de verificação e canal do sistema em blueprints.
+              </li>
+              <li>
+                <strong className="text-text-primary">Hierarquia:</strong> arraste o cargo do bot <strong>acima</strong> dos cargos que ele vai gerenciar.
               </li>
             </ul>
           </div>
 
           <div className="space-y-3 rounded-xl border border-border-default bg-surface p-4 text-xs">
             <p className="text-sm font-semibold text-text-primary">
-              Discord · Montador de Servidor, Canais &amp; Cargos
+              Permissões da assinatura
             </p>
             <ul className="space-y-1.5 text-text-secondary">
               <li>
-                <strong className="text-text-primary">Gerenciar cargos</strong> (<code>268435456</code>): necessário para criar cargos, configurar permissões em canais (<em>overwrites</em>) e aplicar hooks/automações de cargo.
+                <strong className="text-text-primary">Criar convite</strong> (<code>1</code>): verificação de saúde do bot.
               </li>
               <li>
-                <strong className="text-text-primary">Gerenciar canais</strong> (<code>16</code>): obrigatório para criar, editar, organizar ou remover categorias e canais via Montador ou <code>propose_blueprint</code>.
+                <strong className="text-text-primary">Expulsar, aprovar e rejeitar membros</strong> (<code>2</code>): ação de expulsar no Inbox, Automações e MCP.
               </li>
               <li>
-                <strong className="text-text-primary">Gerenciar servidor</strong> (<code>32</code>): obrigatório apenas se o blueprint alterar o nível de verificação ou o canal do sistema do servidor.
+                <strong className="text-text-primary">Banir membros</strong> (<code>4</code>): banir e desbanir membros.
               </li>
               <li>
-                <strong className="text-text-primary">Hierarquia de cargos:</strong> em <em>Configurações do Servidor → Cargos</em>, arraste o cargo do bot <strong>acima</strong> dos cargos que ele deve gerenciar ou atribuir.
+                <strong className="text-text-primary">Membros de castigo</strong> (<code>1099511627776</code>): aplicar castigo (timeout temporário).
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border-default bg-surface p-4 text-xs">
+            <p className="text-sm font-semibold text-text-primary">
+              Permissões de canal de texto
+            </p>
+            <ul className="space-y-1.5 text-text-secondary">
+              <li>
+                <strong className="text-text-primary">Enviar mensagens e criar postagens</strong> (<code>2048</code>): responder no Inbox, comandos, fluxos e regras.
+              </li>
+              <li>
+                <strong className="text-text-primary">Enviar mensagens em tópicos e postagens</strong> (<code>274877906944</code>): responder em tópicos e canais de fórum.
+              </li>
+              <li>
+                <strong className="text-text-primary">Inserir links</strong> (<code>16384</code>): exibir embeds e cartões formatados.
+              </li>
+              <li>
+                <strong className="text-text-primary">Gerenciar mensagens</strong> (<code>8192</code>): apagar mensagens no Inbox, anti-spam e MCP.
+              </li>
+              <li>
+                <strong className="text-text-primary">Ver histórico de mensagens</strong> (<code>65536</code>): sincronizar histórico e contexto para a IA.
               </li>
             </ul>
           </div>

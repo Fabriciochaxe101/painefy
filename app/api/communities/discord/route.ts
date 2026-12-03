@@ -15,22 +15,24 @@ import { ROUTES } from "@/lib/routes";
 
 // Permissões oficiais necessárias no Discord:
 // CreateInstantInvite (1) + KickMembers (2) + BanMembers (4) +
-// ManageChannels (16) + ManageGuild (32) + ViewChannel (1024) +
-// SendMessages (2048) + ManageMessages (8192) + EmbedLinks (16384) +
-// ReadMessageHistory (65536) + ManageRoles (268435456) +
-// ModerateMembers (1099511627776)
+// ManageChannels (16) + ManageGuild (32) + ViewAuditLog (128) +
+// ViewChannel (1024) + SendMessages (2048) + ManageMessages (8192) +
+// EmbedLinks (16384) + ReadMessageHistory (65536) + ManageRoles (268435456) +
+// SendMessagesInThreads (274877906944) + ModerateMembers (1099511627776)
 const DISCORD_PERMISSIONS = (
   BigInt(1) |
   BigInt(2) |
   BigInt(4) |
   BigInt(16) |
   BigInt(32) |
+  BigInt(128) |
   BigInt(1024) |
   BigInt(2048) |
   BigInt(8192) |
   BigInt(16384) |
   BigInt(65536) |
   BigInt(268435456) |
+  BigInt(274877906944) |
   BigInt(1099511627776)
 ).toString();
 

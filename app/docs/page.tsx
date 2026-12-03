@@ -18,8 +18,8 @@ const GUIDES = [
     steps: [
       "Acesse Painel → Comunidades e clique em Adicionar comunidade → Discord.",
       "Use o botão Convidar bot oficial para abrir a tela OAuth2 do Discord e selecione seu servidor.",
-      "Mantenha todas as permissões solicitadas marcadas: Ver canais, Enviar mensagens, Inserir links, Gerenciar mensagens, Banir, Expulsar, Timeout, Criar convite, Gerenciar cargos e — para o Montador IA/MCP — Gerenciar canais e Gerenciar servidor.",
-      "Em Configurações do Servidor → Cargos no Discord, arraste o cargo do bot acima dos cargos que ele vai gerenciar ou atribuir.",
+      "Mantenha as permissões solicitadas marcadas (ou ative dentro do Discord em Configurações do Servidor → Cargos → cargo do bot): Ver canais, Gerenciar canais, Gerenciar cargos, Gerenciar servidor, Criar convite, Expulsar, aprovar e rejeitar membros, Banir membros, Membros de castigo, Enviar mensagens e criar postagens, Inserir links, Gerenciar mensagens e Ver histórico de mensagens.",
+      "Use o guia visual em Painel → Comunidades → Permissões & Segurança para conferir quais chaves do Discord já estão ativas e subir o cargo do bot na hierarquia.",
       "No Discord Developer Portal, garanta que Message Content Intent e Server Members Intent estão ativados no bot.",
     ],
   },

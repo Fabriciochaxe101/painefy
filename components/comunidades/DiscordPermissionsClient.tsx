@@ -31,6 +31,7 @@ import { useHelp } from "@/components/help/HelpContext";
 import { DiscordRolesTab } from "@/components/comunidades/permissions/DiscordRolesTab";
 import { DiscordChannelsTab } from "@/components/comunidades/permissions/DiscordChannelsTab";
 import { DiscordSnapshotsTab } from "@/components/comunidades/permissions/DiscordSnapshotsTab";
+import { DiscordVisualGuide } from "@/components/comunidades/permissions/DiscordVisualGuide";
 
 type PermTab = "diagnostico" | "cargos" | "canais" | "backups";
 
@@ -398,6 +399,18 @@ export function DiscordPermissionsClient({
               </Card>
             ))}
           </div>
+
+          <DiscordVisualGuide
+            guildName={state.guildName}
+            botUsername={state.botUsername}
+            botEffectiveGuildPerms={state.botEffectiveGuildPerms}
+            botHighestPosition={state.botHighestPosition}
+            botIsOwner={state.botIsOwner}
+            auditLogAccess={state.auditLogAccess}
+            roles={state.roles}
+            onRecheck={() => void handleRecheck()}
+            rechecking={rechecking}
+          />
         </div>
       ) : tab === "cargos" ? (
         <DiscordRolesTab

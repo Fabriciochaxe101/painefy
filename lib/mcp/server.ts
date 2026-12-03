@@ -89,92 +89,109 @@ const PLATFORM_REQUIREMENTS_GUIDE = {
   docs_url: "/docs/ia#permissoes",
   bot_status_guide: BOT_STATUS_EXPLANATIONS,
   discord: {
-    base_and_inbox_permissions: [
-      {
-        key: "VIEW_CHANNEL",
-        name: "Ver canais (View Channels)",
-        bit: "1024",
-        required_for: "Listar canais e ler eventos do servidor.",
-      },
-      {
-        key: "SEND_MESSAGES",
-        name: "Enviar mensagens (Send Messages)",
-        bit: "2048",
-        required_for: "Responder pelo Inbox, executar comandos e publicar mensagens de regras/boas-vindas.",
-      },
-      {
-        key: "READ_MESSAGE_HISTORY",
-        name: "Ver histórico de mensagens (Read Message History)",
-        bit: "65536",
-        required_for: "Sincronizar histórico e contexto de conversas.",
-      },
-      {
-        key: "EMBED_LINKS",
-        name: "Inserir links (Embed Links)",
-        bit: "16384",
-        required_for: "Enviar mensagens formatadas com embeds.",
-      },
-      {
-        key: "CREATE_INSTANT_INVITE",
-        name: "Criar convite (Create Invite)",
-        bit: "1",
-        required_for: "Diagnóstico completo e links de convite quando aplicável.",
-      },
-    ],
-    moderation_permissions: [
-      {
-        key: "MANAGE_MESSAGES",
-        name: "Gerenciar mensagens (Manage Messages)",
-        bit: "8192",
-        required_for: "Apagar mensagens via Inbox, automações anti-spam/anti-link ou MCP.",
-      },
-      {
-        key: "KICK_MEMBERS",
-        name: "Expulsar membros (Kick Members)",
-        bit: "2",
-        required_for: "Ação kick_member via Painel/MCP/Automações.",
-      },
-      {
-        key: "BAN_MEMBERS",
-        name: "Banir membros (Ban Members)",
-        bit: "4",
-        required_for: "Ações ban_member e unban_member.",
-      },
-      {
-        key: "MODERATE_MEMBERS",
-        name: "Silenciar membros / Timeout (Moderate Members)",
-        bit: "1099511627776",
-        required_for: "Ação mute_member (timeout temporário).",
-      },
-    ],
-    server_builder_and_roles_permissions: [
-      {
-        key: "MANAGE_ROLES",
-        name: "Gerenciar cargos (Manage Roles)",
-        bit: "268435456",
-        required_for:
-          "Criar cargos no Montador/MCP, configurar permissões em canais (overwrites) e atribuir/remover cargos em automações. O cargo do bot precisa estar ACIMA dos cargos gerenciados na lista do Discord.",
-      },
-      {
-        key: "MANAGE_CHANNELS",
-        name: "Gerenciar canais (Manage Channels)",
-        bit: "16",
-        required_for:
-          "Criar, editar, organizar ou excluir categorias e canais no Montador de Servidor / propose_blueprint.",
-      },
-      {
-        key: "MANAGE_GUILD",
-        name: "Gerenciar servidor (Manage Server)",
-        bit: "32",
-        required_for:
-          "Alterar nível de verificação do servidor e canal do sistema em configuracoes de Blueprint.",
-      },
-    ],
+    where_to_enable_in_discord:
+      "Dentro do aplicativo do Discord (não no Painefy): clique no nome do servidor → Configurações do Servidor → Cargos → selecione o cargo do bot → aba Permissões → ative as chaves abaixo → Salvar alterações. Depois arraste o cargo do bot para cima dos cargos comuns na lista.",
+    painefy_visual_checker_path: "/painel/comunidades/[id]/permissoes",
+    discord_sections: {
+      permissoes_gerais_do_servidor: [
+        {
+          key: "VIEW_CHANNEL",
+          name: "Ver canais",
+          bit: "1024",
+          required_for: "Listar canais e ler eventos do servidor.",
+        },
+        {
+          key: "MANAGE_CHANNELS",
+          name: "Gerenciar canais",
+          bit: "16",
+          required_for:
+            "Criar, editar, organizar ou excluir categorias e canais no Montador de Servidor / propose_blueprint e Tickets.",
+        },
+        {
+          key: "MANAGE_ROLES",
+          name: "Gerenciar cargos",
+          bit: "268435456",
+          required_for:
+            "Criar cargos no Montador/MCP, configurar permissões em canais (overwrites) e atribuir/remover cargos em automações. O cargo do bot precisa estar ACIMA dos cargos gerenciados.",
+        },
+        {
+          key: "VIEW_AUDIT_LOG",
+          name: "Ver o registro de auditoria",
+          bit: "128",
+          required_for: "Opcional: consultar auditoria de eventos do servidor no módulo Permissões & Segurança.",
+        },
+        {
+          key: "MANAGE_GUILD",
+          name: "Gerenciar servidor",
+          bit: "32",
+          required_for:
+            "Alterar nível de verificação e canal do sistema em configurações de Blueprint.",
+        },
+      ],
+      permissoes_da_assinatura: [
+        {
+          key: "CREATE_INSTANT_INVITE",
+          name: "Criar convite",
+          bit: "1",
+          required_for: "Diagnóstico completo de saúde do bot.",
+        },
+        {
+          key: "KICK_MEMBERS",
+          name: "Expulsar, aprovar e rejeitar membros",
+          bit: "2",
+          required_for: "Ação kick_member via Painel/MCP/Automações.",
+        },
+        {
+          key: "BAN_MEMBERS",
+          name: "Banir membros",
+          bit: "4",
+          required_for: "Ações ban_member e unban_member.",
+        },
+        {
+          key: "MODERATE_MEMBERS",
+          name: "Membros de castigo",
+          bit: "1099511627776",
+          required_for: "Ação mute_member (castigo/timeout temporário).",
+        },
+      ],
+      permissoes_de_canal_de_texto: [
+        {
+          key: "SEND_MESSAGES",
+          name: "Enviar mensagens e criar postagens",
+          bit: "2048",
+          required_for: "Responder pelo Inbox, executar comandos e publicar regras/boas-vindas.",
+        },
+        {
+          key: "SEND_MESSAGES_IN_THREADS",
+          name: "Enviar mensagens em tópicos e postagens",
+          bit: "274877906944",
+          required_for: "Responder em tópicos e canais de fórum.",
+        },
+        {
+          key: "EMBED_LINKS",
+          name: "Inserir links",
+          bit: "16384",
+          required_for: "Enviar mensagens formatadas com embeds.",
+        },
+        {
+          key: "MANAGE_MESSAGES",
+          name: "Gerenciar mensagens",
+          bit: "8192",
+          required_for: "Apagar mensagens via Inbox, automações anti-spam/anti-link ou MCP.",
+        },
+        {
+          key: "READ_MESSAGE_HISTORY",
+          name: "Ver histórico de mensagens",
+          bit: "65536",
+          required_for: "Sincronizar histórico e leitura pela IA/MCP.",
+        },
+      ],
+    },
     forbidden_for_ai_blueprints: [
-      "ADMINISTRATOR (8) nunca é gerada nem exigida em blueprints propostos por IA.",
+      "Permissões avançadas → Administrador (8) nunca é gerada nem exigida em blueprints propostos por IA.",
     ],
     how_to_grant_in_discord:
-      "No Discord: Configurações do Servidor → Cargos → selecione o cargo do bot → aba Permissões → ative as permissões pendentes (ou reconvide o bot em Painel → Comunidades → Adicionar Discord). Depois, arraste o cargo do bot para cima dos cargos que ele vai gerenciar.",
+      "No aplicativo do Discord: clique no nome do servidor → Configurações do Servidor → Cargos → selecione o cargo do bot → aba Permissões → ative as permissões pendentes (ou reconvide o bot em Painel → Comunidades → Adicionar Discord). Depois, arraste o cargo do bot para cima dos cargos que ele vai gerenciar.",
   },
   telegram: {
     botfather_requirements: [
@@ -227,49 +244,122 @@ function buildDiscordDiagnostics(
   const granted: string[] = [];
   const missing: Array<{
     key: string;
+    section: string;
     label: string;
     required_for: string;
+    optional?: boolean;
     how_to_fix: string;
   }> = [];
 
   const checks: Array<{
     ok: boolean;
     key: string;
+    section: string;
     label: string;
     required_for: string;
+    optional?: boolean;
   }> = [
     {
-      ok: perms.canSendMessages,
-      key: "SEND_MESSAGES",
-      label: "Enviar mensagens",
-      required_for: "Enviar respostas no Inbox, regras e comandos.",
-    },
-    {
-      ok: perms.canEmbedLinks,
-      key: "EMBED_LINKS",
-      label: "Inserir links (Embeds)",
-      required_for: "Publicar mensagens formatadas (embeds) no servidor.",
-    },
-    {
-      ok: perms.canManageRoles,
-      key: "MANAGE_ROLES",
-      label: "Gerenciar cargos",
-      required_for:
-        "Criar cargos, configurar permissões em canais e atribuir/remover cargos.",
+      ok: perms.canViewChannels,
+      key: "VIEW_CHANNEL",
+      section: "Permissões gerais do servidor",
+      label: "Ver canais",
+      required_for: "Listar canais e ler eventos do servidor.",
     },
     {
       ok: perms.canManageChannels,
       key: "MANAGE_CHANNELS",
+      section: "Permissões gerais do servidor",
       label: "Gerenciar canais",
       required_for:
         "Criar, editar ou excluir categorias e canais no Montador de Servidor / propose_blueprint.",
     },
     {
+      ok: perms.canManageRoles,
+      key: "MANAGE_ROLES",
+      section: "Permissões gerais do servidor",
+      label: "Gerenciar cargos",
+      required_for:
+        "Criar cargos, configurar permissões em canais e atribuir/remover cargos.",
+    },
+    {
+      ok: perms.canViewAuditLog,
+      key: "VIEW_AUDIT_LOG",
+      section: "Permissões gerais do servidor",
+      label: "Ver o registro de auditoria",
+      required_for: "Opcional: consultar auditoria do servidor.",
+      optional: true,
+    },
+    {
       ok: perms.canManageGuild,
       key: "MANAGE_GUILD",
+      section: "Permissões gerais do servidor",
       label: "Gerenciar servidor",
       required_for:
         "Alterar nível de verificação ou canal do sistema no Montador de Servidor.",
+    },
+    {
+      ok: perms.canCreateInvite,
+      key: "CREATE_INSTANT_INVITE",
+      section: "Permissões da assinatura",
+      label: "Criar convite",
+      required_for: "Diagnóstico completo de saúde do bot.",
+    },
+    {
+      ok: perms.canKickMembers,
+      key: "KICK_MEMBERS",
+      section: "Permissões da assinatura",
+      label: "Expulsar, aprovar e rejeitar membros",
+      required_for: "Expulsar membros pelo Inbox, Automações e MCP.",
+    },
+    {
+      ok: perms.canBanMembers,
+      key: "BAN_MEMBERS",
+      section: "Permissões da assinatura",
+      label: "Banir membros",
+      required_for: "Banir e desbanir membros pelo Inbox e MCP.",
+    },
+    {
+      ok: perms.canModerateMembers,
+      key: "MODERATE_MEMBERS",
+      section: "Permissões da assinatura",
+      label: "Membros de castigo",
+      required_for: "Aplicar castigo (timeout) em membros.",
+    },
+    {
+      ok: perms.canSendMessages,
+      key: "SEND_MESSAGES",
+      section: "Permissões de canal de texto",
+      label: "Enviar mensagens e criar postagens",
+      required_for: "Enviar respostas no Inbox, regras e comandos.",
+    },
+    {
+      ok: perms.canSendInThreads,
+      key: "SEND_MESSAGES_IN_THREADS",
+      section: "Permissões de canal de texto",
+      label: "Enviar mensagens em tópicos e postagens",
+      required_for: "Responder dentro de tópicos e postagens em fóruns.",
+    },
+    {
+      ok: perms.canEmbedLinks,
+      key: "EMBED_LINKS",
+      section: "Permissões de canal de texto",
+      label: "Inserir links",
+      required_for: "Publicar mensagens formatadas (embeds) no servidor.",
+    },
+    {
+      ok: perms.canManageMessages,
+      key: "MANAGE_MESSAGES",
+      section: "Permissões de canal de texto",
+      label: "Gerenciar mensagens",
+      required_for: "Apagar mensagens via Inbox, anti-spam e MCP.",
+    },
+    {
+      ok: perms.canReadMessageHistory,
+      key: "READ_MESSAGE_HISTORY",
+      section: "Permissões de canal de texto",
+      label: "Ver histórico de mensagens",
+      required_for: "Ler mensagens anteriores no Inbox e MCP.",
     },
   ];
 
@@ -279,9 +369,11 @@ function buildDiscordDiagnostics(
     } else {
       missing.push({
         key: item.key,
+        section: item.section,
         label: item.label,
         required_for: item.required_for,
-        how_to_fix: PLATFORM_REQUIREMENTS_GUIDE.discord.how_to_grant_in_discord,
+        ...(item.optional ? { optional: true } : {}),
+        how_to_fix: `No Discord: ${item.section} → ative "${item.label}". (${PLATFORM_REQUIREMENTS_GUIDE.discord.how_to_grant_in_discord})`,
       });
     }
   }

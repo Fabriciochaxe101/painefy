@@ -24,6 +24,7 @@ const ZERO_PERM = BigInt(0);
 
 // Bits oficiais de permissão do Discord (stringified BigInt para serialização segura)
 export const DISCORD_PERM = {
+  CREATE_INSTANT_INVITE: bit(0),
   VIEW_CHANNEL: bit(10),
   SEND_MESSAGES: bit(11),
   SEND_TTS_MESSAGES: bit(12),
@@ -47,6 +48,7 @@ export const DISCORD_PERM = {
   ADMINISTRATOR: bit(3),
   MANAGE_GUILD: bit(5),
   ADD_REACTIONS: bit(6),
+  VIEW_AUDIT_LOG: bit(7),
   CREATE_PUBLIC_THREADS: bit(35),
   SEND_MESSAGES_IN_THREADS: bit(38),
   REQUEST_TO_SPEAK: bit(32),

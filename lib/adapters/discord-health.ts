@@ -4,12 +4,12 @@ import { dispatchWorkspaceNotification } from "@/lib/notifications/server";
 
 const REQUIRED_DISCORD_PERMS = [
   { flag: BigInt(1024), name: "Ver canais" },
-  { flag: BigInt(2048), name: "Enviar mensagens" },
+  { flag: BigInt(2048), name: "Enviar mensagens e criar postagens" },
   { flag: BigInt(65536), name: "Ver histórico de mensagens" },
   { flag: BigInt(8192), name: "Gerenciar mensagens" },
-  { flag: BigInt(2), name: "Expulsar membros" },
+  { flag: BigInt(2), name: "Expulsar, aprovar e rejeitar membros" },
   { flag: BigInt(4), name: "Banir membros" },
-  { flag: BigInt(1099511627776), name: "Silenciar membros (Timeout)" },
+  { flag: BigInt(1099511627776), name: "Membros de castigo" },
   { flag: BigInt(268435456), name: "Gerenciar cargos" },
   { flag: BigInt(1), name: "Criar convite" },
 ] as const;
@@ -120,7 +120,8 @@ export async function checkDiscordBotHealthRest(
         issues.push({
           code: "discord_missing_permissions",
           severity:
-            missing.includes("Ver canais") || missing.includes("Enviar mensagens")
+            missing.includes("Ver canais") ||
+            missing.includes("Enviar mensagens e criar postagens")
               ? "critical"
               : "warning",
           message: `Permissões ausentes no servidor Discord: ${missing.join(", ")}.`,
