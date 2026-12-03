@@ -18,8 +18,9 @@ const GUIDES = [
     steps: [
       "Acesse Painel → Comunidades e clique em Adicionar comunidade → Discord.",
       "Use o botão Convidar bot oficial para abrir a tela OAuth2 do Discord e selecione seu servidor.",
-      "Mantenha as permissões solicitadas marcadas (Ver canais, Enviar mensagens, Gerenciar mensagens, Banir, Timeout, Gerenciar cargos e Criar convite).",
-      "No Discord Developer Portal, certifique-se de que Message Content Intent e Server Members Intent estão ativados no bot.",
+      "Mantenha todas as permissões solicitadas marcadas: Ver canais, Enviar mensagens, Inserir links, Gerenciar mensagens, Banir, Expulsar, Timeout, Criar convite, Gerenciar cargos e — para o Montador IA/MCP — Gerenciar canais e Gerenciar servidor.",
+      "Em Configurações do Servidor → Cargos no Discord, arraste o cargo do bot acima dos cargos que ele vai gerenciar ou atribuir.",
+      "No Discord Developer Portal, garanta que Message Content Intent e Server Members Intent estão ativados no bot.",
     ],
   },
   {
@@ -52,8 +53,12 @@ const GUIDES = [
 
 const TROUBLESHOOTING = [
   {
-    q: "Bot aparece como Offline ou Fora do ar",
-    a: "Confira se o processo em /worker está rodando (ou veja a página /status). No Telegram, clique em Verificar de novo em Comunidades para revalidar getWebhookInfo.",
+    q: "Bot aparece como Connecting, Offline ou Fora do ar",
+    a: "O status 'connecting' ou 'offline' no Discord reflete o worker Gateway em tempo real (/worker e /status). Mesmo em 'connecting', ações via API REST (enviar mensagens no Inbox, inspect_server_structure e aplicar blueprints aprovados) funcionam se as permissões do bot estiverem corretas. No Telegram, clique em Verificar de novo em Comunidades para revalidar getWebhookInfo.",
+  },
+  {
+    q: "Mudanças de canais ou configurações do servidor falham no Montador IA / MCP",
+    a: "Além de Enviar mensagens e Gerenciar cargos, criar/editar categorias e canais exige a permissão 'Gerenciar canais' (MANAGE_CHANNELS) e ajustes gerais exigem 'Gerenciar servidor' (MANAGE_GUILD). Ative-as em Configurações do Servidor → Cargos no Discord (ou reconvide o bot pelo Painefy). Veja todos os detalhes em /docs/ia#permissoes.",
   },
   {
     q: "Bot não lê mensagens no grupo do Telegram",

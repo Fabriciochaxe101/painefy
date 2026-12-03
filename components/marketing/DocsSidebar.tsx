@@ -46,6 +46,7 @@ const DOC_GROUPS: DocGroup[] = [
     items: [
       { href: "/docs/ia#formas", label: "3 formas de conectar" },
       { href: "/docs/ia#mcp", label: "Servidor MCP (/api/mcp)" },
+      { href: "/docs/ia#permissoes", label: "Permissões & Status do Bot" },
       { href: "/docs/ia#aprovacao", label: "Aprovação humana" },
     ],
   },

@@ -67,14 +67,309 @@ function hasScope(ctx: ApiKeyContext, scope: ApiKeyScope): boolean {
   return ctx.scopes.includes(scope);
 }
 
+const BOT_STATUS_EXPLANATIONS: Record<string, string> = {
+  online:
+    "Bot conectado em tempo real no Gateway/Webhook e pronto para receber eventos e executar comandos.",
+  connecting:
+    "Gateway em tempo real em reconexão ou worker pausado. Operações via API REST (envio no Inbox, inspect_server_structure e aprovação de blueprints) continuam funcionando normalmente se o token e as permissões do bot estiverem válidos.",
+  offline:
+    "Bot desconectado no worker ou sem eventos recentes. Verifique /status, /painel/comunidades ou reconecte o token/webhook.",
+  error:
+    "Falha de autenticação ou configuração do bot (verifique o token e as permissões em /painel/comunidades).",
+};
+
+function explainBotStatus(status: string | null | undefined): string {
+  return (
+    BOT_STATUS_EXPLANATIONS[status ?? ""] ??
+    "Status indefinido; consulte /painel/comunidades e /status."
+  );
+}
+
+const PLATFORM_REQUIREMENTS_GUIDE = {
+  docs_url: "/docs/ia#permissoes",
+  bot_status_guide: BOT_STATUS_EXPLANATIONS,
+  discord: {
+    base_and_inbox_permissions: [
+      {
+        key: "VIEW_CHANNEL",
+        name: "Ver canais (View Channels)",
+        bit: "1024",
+        required_for: "Listar canais e ler eventos do servidor.",
+      },
+      {
+        key: "SEND_MESSAGES",
+        name: "Enviar mensagens (Send Messages)",
+        bit: "2048",
+        required_for: "Responder pelo Inbox, executar comandos e publicar mensagens de regras/boas-vindas.",
+      },
+      {
+        key: "READ_MESSAGE_HISTORY",
+        name: "Ver histórico de mensagens (Read Message History)",
+        bit: "65536",
+        required_for: "Sincronizar histórico e contexto de conversas.",
+      },
+      {
+        key: "EMBED_LINKS",
+        name: "Inserir links (Embed Links)",
+        bit: "16384",
+        required_for: "Enviar mensagens formatadas com embeds.",
+      },
+      {
+        key: "CREATE_INSTANT_INVITE",
+        name: "Criar convite (Create Invite)",
+        bit: "1",
+        required_for: "Diagnóstico completo e links de convite quando aplicável.",
+      },
+    ],
+    moderation_permissions: [
+      {
+        key: "MANAGE_MESSAGES",
+        name: "Gerenciar mensagens (Manage Messages)",
+        bit: "8192",
+        required_for: "Apagar mensagens via Inbox, automações anti-spam/anti-link ou MCP.",
+      },
+      {
+        key: "KICK_MEMBERS",
+        name: "Expulsar membros (Kick Members)",
+        bit: "2",
+        required_for: "Ação kick_member via Painel/MCP/Automações.",
+      },
+      {
+        key: "BAN_MEMBERS",
+        name: "Banir membros (Ban Members)",
+        bit: "4",
+        required_for: "Ações ban_member e unban_member.",
+      },
+      {
+        key: "MODERATE_MEMBERS",
+        name: "Silenciar membros / Timeout (Moderate Members)",
+        bit: "1099511627776",
+        required_for: "Ação mute_member (timeout temporário).",
+      },
+    ],
+    server_builder_and_roles_permissions: [
+      {
+        key: "MANAGE_ROLES",
+        name: "Gerenciar cargos (Manage Roles)",
+        bit: "268435456",
+        required_for:
+          "Criar cargos no Montador/MCP, configurar permissões em canais (overwrites) e atribuir/remover cargos em automações. O cargo do bot precisa estar ACIMA dos cargos gerenciados na lista do Discord.",
+      },
+      {
+        key: "MANAGE_CHANNELS",
+        name: "Gerenciar canais (Manage Channels)",
+        bit: "16",
+        required_for:
+          "Criar, editar, organizar ou excluir categorias e canais no Montador de Servidor / propose_blueprint.",
+      },
+      {
+        key: "MANAGE_GUILD",
+        name: "Gerenciar servidor (Manage Server)",
+        bit: "32",
+        required_for:
+          "Alterar nível de verificação do servidor e canal do sistema em configuracoes de Blueprint.",
+      },
+    ],
+    forbidden_for_ai_blueprints: [
+      "ADMINISTRATOR (8) nunca é gerada nem exigida em blueprints propostos por IA.",
+    ],
+    how_to_grant_in_discord:
+      "No Discord: Configurações do Servidor → Cargos → selecione o cargo do bot → aba Permissões → ative as permissões pendentes (ou reconvide o bot em Painel → Comunidades → Adicionar Discord). Depois, arraste o cargo do bot para cima dos cargos que ele vai gerenciar.",
+  },
+  telegram: {
+    botfather_requirements: [
+      "No @BotFather envie /setprivacy → escolha o bot → selecione Disable (obrigatório para ler mensagens em grupos; após alterar, remova e readicione o bot no grupo).",
+    ],
+    group_admin_permissions: [
+      {
+        key: "isAdmin",
+        name: "Administrador no grupo/supergrupo",
+        required_for: "Ler/moderar corretamente e operar tópicos/comandos.",
+      },
+      {
+        key: "canDeleteMessages",
+        name: "Apagar mensagens",
+        required_for: "Moderação e limpeza pelo Inbox/Automações.",
+      },
+      {
+        key: "canRestrictMembers",
+        name: "Banir / restringir usuários",
+        required_for: "Mute, kick e ban em membros.",
+      },
+      {
+        key: "canManageTopics",
+        name: "Gerenciar tópicos",
+        required_for: "Criar e organizar tópicos de fórum via Montador/MCP.",
+      },
+      {
+        key: "canChangeInfo",
+        name: "Alterar dados do grupo",
+        required_for: "Atualizar título/descrição via Montador/MCP.",
+      },
+      {
+        key: "canPinMessages",
+        name: "Fixar mensagens",
+        required_for: "Fixar regras ou avisos no Montador/MCP.",
+      },
+    ],
+  },
+  mcp_approval_rules: [
+    "propose_blueprint e propose_flow SEMPRE criam rascunho/aprovação humana em /painel/aprovacoes (mesmo em chaves trusted).",
+    "Ações sensíveis (send_message, delete_message, mute_member, kick_member, ban_member, unban_member) também passam por aprovação humana, exceto se a API Key estiver marcada como trusted.",
+  ],
+};
+
+function buildDiscordDiagnostics(
+  botStatus: string | null | undefined,
+  snap: Awaited<ReturnType<typeof fetchDiscordGuildSnapshot>>
+) {
+  const perms = snap.botPermissions;
+  const granted: string[] = [];
+  const missing: Array<{
+    key: string;
+    label: string;
+    required_for: string;
+    how_to_fix: string;
+  }> = [];
+
+  const checks: Array<{
+    ok: boolean;
+    key: string;
+    label: string;
+    required_for: string;
+  }> = [
+    {
+      ok: perms.canSendMessages,
+      key: "SEND_MESSAGES",
+      label: "Enviar mensagens",
+      required_for: "Enviar respostas no Inbox, regras e comandos.",
+    },
+    {
+      ok: perms.canEmbedLinks,
+      key: "EMBED_LINKS",
+      label: "Inserir links (Embeds)",
+      required_for: "Publicar mensagens formatadas (embeds) no servidor.",
+    },
+    {
+      ok: perms.canManageRoles,
+      key: "MANAGE_ROLES",
+      label: "Gerenciar cargos",
+      required_for:
+        "Criar cargos, configurar permissões em canais e atribuir/remover cargos.",
+    },
+    {
+      ok: perms.canManageChannels,
+      key: "MANAGE_CHANNELS",
+      label: "Gerenciar canais",
+      required_for:
+        "Criar, editar ou excluir categorias e canais no Montador de Servidor / propose_blueprint.",
+    },
+    {
+      ok: perms.canManageGuild,
+      key: "MANAGE_GUILD",
+      label: "Gerenciar servidor",
+      required_for:
+        "Alterar nível de verificação ou canal do sistema no Montador de Servidor.",
+    },
+  ];
+
+  for (const item of checks) {
+    if (item.ok) {
+      granted.push(item.label);
+    } else {
+      missing.push({
+        key: item.key,
+        label: item.label,
+        required_for: item.required_for,
+        how_to_fix: PLATFORM_REQUIREMENTS_GUIDE.discord.how_to_grant_in_discord,
+      });
+    }
+  }
+
+  return {
+    bot_status: botStatus ?? "unknown",
+    bot_status_explanation: explainBotStatus(botStatus),
+    is_admin: perms.isAdmin,
+    granted_permissions: granted,
+    missing_permissions: missing,
+    can_build_channels_and_categories: perms.canManageChannels,
+    can_manage_server_settings: perms.canManageGuild,
+    role_hierarchy_note: `Posição máxima atual do cargo do bot: ${snap.botTopPosition}. Para criar ou gerenciar cargos e sobrescritas de permissão, o cargo do bot no Discord deve estar acima desses cargos.`,
+    docs_url: "/docs/ia#permissoes",
+  };
+}
+
+function buildTelegramDiagnostics(
+  botStatus: string | null | undefined,
+  snap: Awaited<ReturnType<typeof fetchTelegramChatSnapshot>>
+) {
+  const perms = snap.botPermissions;
+  const missing: Array<{ key: string; label: string; required_for: string }> = [];
+
+  if (!perms.isAdmin) {
+    missing.push({
+      key: "isAdmin",
+      label: "Administrador no grupo",
+      required_for: "Executar moderação e configurar tópicos/mensagens fixadas.",
+    });
+  }
+  if (!perms.canDeleteMessages) {
+    missing.push({
+      key: "canDeleteMessages",
+      label: "Apagar mensagens",
+      required_for: "Moderação e anti-spam/anti-link.",
+    });
+  }
+  if (!perms.canRestrictMembers) {
+    missing.push({
+      key: "canRestrictMembers",
+      label: "Banir / restringir usuários",
+      required_for: "Mute, kick e ban.",
+    });
+  }
+  if (snap.isForum && !perms.canManageTopics) {
+    missing.push({
+      key: "canManageTopics",
+      label: "Gerenciar tópicos",
+      required_for: "Criar/gerenciar tópicos em supergrupos com fórum ativado.",
+    });
+  }
+  if (!perms.canChangeInfo) {
+    missing.push({
+      key: "canChangeInfo",
+      label: "Alterar informações do grupo",
+      required_for: "Atualizar título e descrição pelo Montador/MCP.",
+    });
+  }
+
+  return {
+    bot_status: botStatus ?? "unknown",
+    bot_status_explanation: explainBotStatus(botStatus),
+    is_forum: snap.isForum,
+    missing_permissions: missing,
+    docs_url: "/docs/ia#permissoes",
+  };
+}
+
 export function createCommunityMcpServer(
   admin: SupabaseClient,
   ctx: ApiKeyContext
 ): McpServer {
-  const server = new McpServer({
-    name: "painefy-mcp",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "painefy-mcp",
+      version: "1.0.0",
+    },
+    {
+      instructions: [
+        "Servidor MCP oficial do Painefy para gestão de comunidades Discord e Telegram.",
+        "Sempre consulte get_platform_requirements ou o campo diagnostics de inspect_server_structure ao explicar limitações do bot ao usuário.",
+        "Significado de bot_status='connecting': indica o estado do worker Gateway em tempo real; chamadas REST (Inbox, inspect_server_structure e propose_blueprint) continuam operando normalmente se as permissões no Discord/Telegram estiverem corretas.",
+        "Permissões Discord comuns faltantes ao criar canais/servidor: 'Gerenciar canais' (MANAGE_CHANNELS, bit 16), 'Gerenciar servidor' (MANAGE_GUILD, bit 32), 'Inserir links' (EMBED_LINKS, bit 16384) e hierarquia de cargo (cargo do bot acima dos cargos gerenciados).",
+        "Segurança: propose_blueprint e propose_flow sempre criam aprovação humana em /painel/aprovacoes e nunca alteram o servidor diretamente.",
+      ].join(" "),
+    }
+  );
 
   async function withAudit<T extends Record<string, unknown>>(
     toolName: string,
@@ -112,7 +407,8 @@ export function createCommunityMcpServer(
   server.registerTool(
     "list_communities",
     {
-      description: "Lista servidores Discord e grupos Telegram conectados no workspace.",
+      description:
+        "Lista servidores Discord e grupos Telegram conectados no workspace, incluindo explicação clara do status atual do bot.",
       inputSchema: {},
     },
     async () =>
@@ -122,7 +418,14 @@ export function createCommunityMcpServer(
           .select("id, platform, external_id, name, bot_status, created_at")
           .eq("workspace_id", ctx.workspaceId)
           .order("created_at", { ascending: true });
-        return { communities: data ?? [] };
+        return {
+          communities: (data ?? []).map((comm) => ({
+            ...comm,
+            bot_status_explanation: explainBotStatus(comm.bot_status),
+          })),
+          bot_status_guide: BOT_STATUS_EXPLANATIONS,
+          docs_url: "/docs/ia#permissoes",
+        };
       })
   );
 
@@ -611,6 +914,7 @@ export function createCommunityMcpServer(
           return {
             platform: "discord",
             community_id: comm.id,
+            diagnostics: buildDiscordDiagnostics(comm.bot_status, snap),
             structure: snap,
           };
         }
@@ -624,6 +928,7 @@ export function createCommunityMcpServer(
           return {
             platform: "telegram",
             community_id: comm.id,
+            diagnostics: buildTelegramDiagnostics(comm.bot_status, snap),
             structure: snap,
           };
         }
@@ -1019,6 +1324,22 @@ export function createCommunityMcpServer(
           summary,
         };
       })
+  );
+
+  // 23. get_platform_requirements
+  server.registerTool(
+    "get_platform_requirements",
+    {
+      description:
+        "Lista todas as permissões exigidas do bot no Discord e Telegram (Inbox, moderação, cargos, Montador IA/MCP), regras de hierarquia, significado de bot_status e regras de aprovação humana.",
+      inputSchema: {},
+    },
+    async () =>
+      withAudit("get_platform_requirements", "messages:read", {}, async () => ({
+        ...PLATFORM_REQUIREMENTS_GUIDE,
+        granted_api_key_scopes: ctx.scopes,
+        trusted_api_key: ctx.trusted,
+      }))
   );
 
   return server;

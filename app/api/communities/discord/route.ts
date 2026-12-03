@@ -14,18 +14,24 @@ import { extractRequestIp, recordAuditLog } from "@/lib/audit";
 import { ROUTES } from "@/lib/routes";
 
 // Permissões oficiais necessárias no Discord:
-// ViewChannel (1024) + SendMessages (2048) + ManageMessages (8192) +
-// ReadMessageHistory (65536) + KickMembers (2) + BanMembers (4) +
-// ModerateMembers (1099511627776) + ManageRoles (268435456)
+// CreateInstantInvite (1) + KickMembers (2) + BanMembers (4) +
+// ManageChannels (16) + ManageGuild (32) + ViewChannel (1024) +
+// SendMessages (2048) + ManageMessages (8192) + EmbedLinks (16384) +
+// ReadMessageHistory (65536) + ManageRoles (268435456) +
+// ModerateMembers (1099511627776)
 const DISCORD_PERMISSIONS = (
+  BigInt(1) |
+  BigInt(2) |
+  BigInt(4) |
+  BigInt(16) |
+  BigInt(32) |
   BigInt(1024) |
   BigInt(2048) |
   BigInt(8192) |
+  BigInt(16384) |
   BigInt(65536) |
-  BigInt(2) |
-  BigInt(4) |
-  BigInt(1099511627776) |
-  BigInt(268435456)
+  BigInt(268435456) |
+  BigInt(1099511627776)
 ).toString();
 
 const linkGuildSchema = z.object({

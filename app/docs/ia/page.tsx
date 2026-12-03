@@ -98,27 +98,139 @@ export default function AiDocsPage() {
   }
 }`}
         </pre>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-xl border border-border-default bg-surface p-3.5 text-xs">
             <p className="font-semibold text-text-primary">
-              Ferramentas do Montador (Blueprint v1)
+              Leitura, Mensagens &amp; Moderação
             </p>
             <ul className="mt-2 space-y-1 text-text-secondary">
-              <li><code>get_server_builder_schema</code></li>
-              <li><code>get_community_structure</code> (somente cargos e canais)</li>
-              <li><code>propose_server_blueprint</code> (escopo <code>serverbuilder:write</code>)</li>
+              <li><code>list_communities</code> e <code>list_channels</code></li>
+              <li><code>get_messages</code> e <code>search_messages</code></li>
+              <li><code>list_members</code>, <code>get_member_profile</code> e <code>get_events</code></li>
+              <li><code>get_workspace_stats</code> e <code>get_summary</code></li>
+              <li><code>get_platform_requirements</code> (permissões e status)</li>
+              <li><code>send_message</code>, <code>delete_message</code>, <code>mute_member</code>, <code>kick_member</code>, <code>ban_member</code>, <code>unban_member</code></li>
+              <li><code>list_commands</code> e <code>create_command</code></li>
+            </ul>
+          </div>
+          <div className="rounded-xl border border-border-default bg-surface p-3.5 text-xs">
+            <p className="font-semibold text-text-primary">
+              Montador de Servidor (Blueprint v1)
+            </p>
+            <ul className="mt-2 space-y-1 text-text-secondary">
+              <li><code>inspect_server_structure</code> (estrutura + diagnóstico de permissões)</li>
+              <li><code>get_blueprint_schema</code> (schema JSON, presets e limites)</li>
+              <li><code>simulate_blueprint</code> (simula diff sem aplicar)</li>
+              <li><code>propose_blueprint</code> (escopo <code>serverbuilder:write</code>)</li>
               <li><code>get_blueprint_status</code></li>
             </ul>
           </div>
           <div className="rounded-xl border border-border-default bg-surface p-3.5 text-xs">
             <p className="font-semibold text-text-primary">
-              Ferramentas de Fluxos de Conversa
+              Fluxos de Conversa
             </p>
             <ul className="mt-2 space-y-1 text-text-secondary">
               <li><code>get_flow_schema</code></li>
               <li><code>list_flows</code></li>
               <li><code>propose_flow</code> (escopo <code>flows:write</code>)</li>
               <li>Sem leitura de mensagens privadas de sessão</li>
+            </ul>
+          </div>
+        </div>
+      </Card>
+
+      {/* Permissões & Status dos Bots */}
+      <Card id="permissoes" className="scroll-mt-24 space-y-5 p-6">
+        <div className="space-y-1.5">
+          <h2 className="text-lg font-semibold text-text-primary">
+            Permissões necessárias nos bots e significado de status
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Quando você conecta uma IA via MCP ou usa o Montador de Servidor, os limites exibidos dependem do status do worker e das permissões concedidas ao bot dentro do Discord ou Telegram.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-3 rounded-xl border border-border-default bg-surface p-4 text-xs">
+            <p className="text-sm font-semibold text-text-primary">
+              Discord · Permissões base &amp; moderação
+            </p>
+            <ul className="space-y-1.5 text-text-secondary">
+              <li>
+                <strong className="text-text-primary">Ver canais</strong> (<code>1024</code>) e{" "}
+                <strong className="text-text-primary">Ver histórico</strong> (<code>65536</code>): leitura de canais e mensagens no Inbox/MCP.
+              </li>
+              <li>
+                <strong className="text-text-primary">Enviar mensagens</strong> (<code>2048</code>) e{" "}
+                <strong className="text-text-primary">Inserir links / Embeds</strong> (<code>16384</code>): envio de respostas, comandos e avisos formatados.
+              </li>
+              <li>
+                <strong className="text-text-primary">Gerenciar mensagens</strong> (<code>8192</code>): apagar mensagens pelo Inbox, anti-spam ou MCP.
+              </li>
+              <li>
+                <strong className="text-text-primary">Expulsar</strong> (<code>2</code>),{" "}
+                <strong className="text-text-primary">Banir</strong> (<code>4</code>) e{" "}
+                <strong className="text-text-primary">Silenciar / Timeout</strong> (<code>1099511627776</code>): moderação ativa.
+              </li>
+              <li>
+                <strong className="text-text-primary">Criar convite</strong> (<code>1</code>): verificação completa de saúde do bot.
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border-default bg-surface p-4 text-xs">
+            <p className="text-sm font-semibold text-text-primary">
+              Discord · Montador de Servidor, Canais &amp; Cargos
+            </p>
+            <ul className="space-y-1.5 text-text-secondary">
+              <li>
+                <strong className="text-text-primary">Gerenciar cargos</strong> (<code>268435456</code>): necessário para criar cargos, configurar permissões em canais (<em>overwrites</em>) e aplicar hooks/automações de cargo.
+              </li>
+              <li>
+                <strong className="text-text-primary">Gerenciar canais</strong> (<code>16</code>): obrigatório para criar, editar, organizar ou remover categorias e canais via Montador ou <code>propose_blueprint</code>.
+              </li>
+              <li>
+                <strong className="text-text-primary">Gerenciar servidor</strong> (<code>32</code>): obrigatório apenas se o blueprint alterar o nível de verificação ou o canal do sistema do servidor.
+              </li>
+              <li>
+                <strong className="text-text-primary">Hierarquia de cargos:</strong> em <em>Configurações do Servidor → Cargos</em>, arraste o cargo do bot <strong>acima</strong> dos cargos que ele deve gerenciar ou atribuir.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="space-y-2 rounded-xl border border-border-default bg-surface p-4 text-xs">
+            <p className="text-sm font-semibold text-text-primary">
+              O que significa <code>bot_status</code> (ex.: <code>connecting</code>)?
+            </p>
+            <ul className="space-y-1.5 text-text-secondary">
+              <li>
+                <strong className="text-text-primary">online:</strong> worker conectado em tempo real no Gateway/Webhook.
+              </li>
+              <li>
+                <strong className="text-text-primary">connecting:</strong> conexão Gateway em tempo real aguardando worker ou reconectando. Operações via API REST (enviar mensagens no Inbox, <code>inspect_server_structure</code>, simulação e execução de blueprints após aprovação) continuam funcionando normalmente se as permissões acima estiverem ativas.
+              </li>
+              <li>
+                <strong className="text-text-primary">offline / error:</strong> worker parado ou token/webhook inválido — confira <code>/status</code> e <code>/painel/comunidades</code>.
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-border-default bg-surface p-4 text-xs">
+            <p className="text-sm font-semibold text-text-primary">
+              Telegram · Permissões no grupo e @BotFather
+            </p>
+            <ul className="space-y-1.5 text-text-secondary">
+              <li>
+                <strong className="text-text-primary">Privacy Mode:</strong> envie <code>/setprivacy</code> → <code>Disable</code> no <code>@BotFather</code> (e readicione o bot ao grupo caso altere depois).
+              </li>
+              <li>
+                <strong className="text-text-primary">Administrador do grupo:</strong> conceda direitos de <em>Apagar mensagens</em>, <em>Banir usuários</em>, <em>Alterar dados do grupo</em>, <em>Fixar mensagens</em> e <em>Gerenciar tópicos</em> (em supergrupos com fórum).
+              </li>
+              <li>
+                <strong className="text-text-primary">Diagnóstico automático no MCP:</strong> use as tools <code>get_platform_requirements</code> e <code>inspect_server_structure</code> para consultar exatamente o que falta em cada comunidade.
+              </li>
             </ul>
           </div>
         </div>
