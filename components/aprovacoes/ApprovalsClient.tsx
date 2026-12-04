@@ -2,11 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, ExternalLink, History, ShieldAlert, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCheck,
+  ExternalLink,
+  History,
+  ShieldAlert,
+  X,
+} from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
@@ -47,6 +56,13 @@ export function ApprovalsClient() {
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkConfirmTeam, setBulkConfirmTeam] = useState(false);
+  const [bulkConfirmDestructive, setBulkConfirmDestructive] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [confirmFlags, setConfirmFlags] = useState<
     Record<string, { team: boolean; destructive: boolean }>
   >({});
@@ -112,6 +128,110 @@ export function ApprovalsClient() {
     }
   }
 
+  const pendingActions = useMemo(
+    () => actions.filter((a) => a.status === "pending"),
+    [actions]
+  );
+
+  const bulkSummaryByTool = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const a of pendingActions) {
+      counts.set(a.tool_name, (counts.get(a.tool_name) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([tool, count]) => ({
+      tool,
+      label: TOOL_LABELS[tool] ?? tool,
+      count,
+    }));
+  }, [pendingActions]);
+
+  const bulkNeedsTeamConfirm = useMemo(
+    () =>
+      pendingActions.some(
+        (a) =>
+          a.tool_name === "apply_blueprint" &&
+          Boolean(a.params?.requires_team_confirmation)
+      ),
+    [pendingActions]
+  );
+
+  const bulkNeedsDestructiveConfirm = useMemo(
+    () =>
+      pendingActions.some(
+        (a) =>
+          a.tool_name === "apply_blueprint" &&
+          Boolean(a.params?.requires_destructive_confirmation)
+      ),
+    [pendingActions]
+  );
+
+  async function handleBulkApproveAll() {
+    if (pendingActions.length === 0) return;
+
+    const total = pendingActions.length;
+    setBulkProgress({ done: 0, total });
+    let successCount = 0;
+    let failCount = 0;
+    let firstError: string | null = null;
+
+    // Executa em ordem cronológica (mais antiga -> mais recente) para preservar sequência das ações
+    const ordered = pendingActions.slice().reverse();
+
+    for (let i = 0; i < ordered.length; i++) {
+      const item = ordered[i];
+      const existingFlags = confirmFlags[item.id] ?? {
+        team: false,
+        destructive: false,
+      };
+      try {
+        const res = await fetch(`/api/approvals/${item.id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            decision: "approve",
+            confirmTeamRoles: existingFlags.team || bulkConfirmTeam,
+            confirmDestructive:
+              existingFlags.destructive || bulkConfirmDestructive,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || "Falha ao aprovar ação.");
+        }
+        successCount += 1;
+      } catch (err) {
+        failCount += 1;
+        if (!firstError) {
+          firstError =
+            err instanceof Error ? err.message : "Erro ao aprovar item.";
+        }
+      } finally {
+        setBulkProgress({ done: i + 1, total });
+      }
+    }
+
+    setBulkProgress(null);
+    setBulkModalOpen(false);
+    setBulkConfirmTeam(false);
+    setBulkConfirmDestructive(false);
+    await loadData();
+
+    if (failCount === 0) {
+      toast({
+        type: "success",
+        title: `${successCount} ${successCount === 1 ? "ação aprovada e executada" : "ações aprovadas e executadas"}!`,
+      });
+    } else {
+      toast({
+        type: successCount > 0 ? "info" : "error",
+        title: `${successCount} aprovada(s), ${failCount} falhou(aram)`,
+        description: firstError ?? undefined,
+      });
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -133,29 +253,47 @@ export function ApprovalsClient() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-full border border-border-default bg-surface p-1">
-          <button
-            type="button"
-            onClick={() => setFilter("pending")}
-            className={`rounded-full px-4 py-1.5 text-xs font-medium transition cursor-pointer ${
-              filter === "pending"
-                ? "bg-accent text-text-on-dark"
-                : "text-text-secondary hover:text-text-primary"
-            }`}
-          >
-            Pendentes ({pendingCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter("all")}
-            className={`rounded-full px-4 py-1.5 text-xs font-medium transition cursor-pointer ${
-              filter === "all"
-                ? "bg-accent text-text-on-dark"
-                : "text-text-secondary hover:text-text-primary"
-            }`}
-          >
-            Histórico ({actions.length})
-          </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {pendingCount > 1 && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<CheckCheck className="h-4 w-4" />}
+              disabled={Boolean(bulkProgress) || Boolean(decidingId)}
+              onClick={() => {
+                setBulkConfirmTeam(false);
+                setBulkConfirmDestructive(false);
+                setBulkModalOpen(true);
+              }}
+            >
+              Aprovar todas ({pendingCount})
+            </Button>
+          )}
+
+          <div className="inline-flex rounded-full border border-border-default bg-surface p-1">
+            <button
+              type="button"
+              onClick={() => setFilter("pending")}
+              className={`rounded-full px-4 py-1.5 text-xs font-medium transition cursor-pointer ${
+                filter === "pending"
+                  ? "bg-accent text-text-on-dark"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              Pendentes ({pendingCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              className={`rounded-full px-4 py-1.5 text-xs font-medium transition cursor-pointer ${
+                filter === "all"
+                  ? "bg-accent text-text-on-dark"
+                  : "text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              Histórico ({actions.length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -358,6 +496,96 @@ export function ApprovalsClient() {
           </Card>
         </section>
       )}
+
+      <Modal
+        open={bulkModalOpen}
+        onClose={() => {
+          if (!bulkProgress) setBulkModalOpen(false);
+        }}
+        title={`Aprovar e executar todas (${pendingCount})?`}
+        description="Leia o aviso antes de confirmar a execução em lote."
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={Boolean(bulkProgress)}
+              onClick={() => setBulkModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={Boolean(bulkProgress)}
+              disabled={
+                (bulkNeedsTeamConfirm && !bulkConfirmTeam) ||
+                (bulkNeedsDestructiveConfirm && !bulkConfirmDestructive)
+              }
+              leftIcon={<CheckCheck className="h-4 w-4" />}
+              onClick={() => void handleBulkApproveAll()}
+            >
+              {bulkProgress
+                ? `Executando ${bulkProgress.done} de ${bulkProgress.total}...`
+                : `Confirmar e executar ${pendingCount} ações`}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-2xl border border-warning/40 bg-warning-soft p-3.5 text-xs text-text-primary">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                Aviso: esta ação será aplicada imediatamente no Discord / Telegram
+              </p>
+              <p className="text-text-secondary">
+                Todas as <strong>{pendingCount}</strong> ações pendentes serão aprovadas e enviadas para execução na ordem em que foram solicitadas. Ações como <strong>apagar mensagens</strong>, <strong>banir membros</strong> ou <strong>enviar mensagens</strong> não podem ser desfeitas depois de executadas.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-2xl border border-border-default bg-surface p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
+              Resumo do que será executado agora
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {bulkSummaryByTool.map((entry) => (
+                <Badge key={entry.tool} variant="neutral">
+                  {entry.label}: {entry.count}
+                </Badge>
+              ))}
+            </div>
+          </div>
+
+          {(bulkNeedsTeamConfirm || bulkNeedsDestructiveConfirm) && (
+            <div className="space-y-2 rounded-2xl border border-error/30 bg-error-soft/60 p-3 text-xs text-text-primary">
+              {bulkNeedsTeamConfirm && (
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={bulkConfirmTeam}
+                    onChange={(e) => setBulkConfirmTeam(e.target.checked)}
+                    className="h-4 w-4 accent-accent"
+                  />
+                  Confirmo a criação/configuração de cargos ou canais de equipe incluídos na fila.
+                </label>
+              )}
+              {bulkNeedsDestructiveConfirm && (
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={bulkConfirmDestructive}
+                    onChange={(e) => setBulkConfirmDestructive(e.target.checked)}
+                    className="h-4 w-4 accent-accent"
+                  />
+                  Confirmo que há plano(s) com ações destrutivas (exclusão/renomeação) nesta fila.
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }
