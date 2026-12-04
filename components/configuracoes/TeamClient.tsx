@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRightLeft,
   Copy,
@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { useToast } from "@/components/ui/Toast";
 import { HelpButton } from "@/components/help/HelpButton";
 
@@ -64,10 +65,30 @@ export function TeamClient({ workspaceId }: { workspaceId: string }) {
   const canManageTeam = hasPermission(currentRole, "team:manage");
   const canTransfer = hasPermission(currentRole, "workspace:transfer");
 
-  async function loadTeam() {
+  const loadTeam = useCallback(async (swr = false) => {
+    const cacheKey = `team:${workspaceId}`;
     try {
-      setLoading(true);
-      const res = await fetch("/api/workspaces/members");
+      if (swr) {
+        const hit = readPanelCache<{
+          members?: MemberRow[];
+          invites?: InviteRow[];
+          currentRole?: string;
+          currentUserId?: string;
+        }>(cacheKey, 60_000);
+        if (hit) {
+          setMembers(hit.data.members ?? []);
+          setInvites(hit.data.invites ?? []);
+          setCurrentRole(normalizeRole(hit.data.currentRole));
+          setCurrentUserId(hit.data.currentUserId ?? "");
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      } else {
+        setLoading(true);
+      }
+      const res = await fetch("/api/workspaces/members", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
         members?: MemberRow[];
@@ -79,14 +100,15 @@ export function TeamClient({ workspaceId }: { workspaceId: string }) {
       setInvites(data.invites ?? []);
       setCurrentRole(normalizeRole(data.currentRole));
       setCurrentUserId(data.currentUserId ?? "");
+      writePanelCache(cacheKey, data);
     } finally {
       setLoading(false);
     }
-  }
+  }, [workspaceId]);
 
   useEffect(() => {
-    void loadTeam();
-  }, [workspaceId]);
+    void loadTeam(true);
+  }, [loadTeam]);
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault();

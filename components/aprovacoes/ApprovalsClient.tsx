@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -67,13 +68,27 @@ export function ApprovalsClient() {
     Record<string, { team: boolean; destructive: boolean }>
   >({});
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (swr = false) => {
+    const cacheKey = "approvals";
+    if (swr) {
+      const hit = readPanelCache<{
+        actions?: PendingActionRow[];
+        auditLogs?: AuditLogRow[];
+      }>(cacheKey, 15_000);
+      if (hit) {
+        setActions(hit.data.actions ?? []);
+        setAuditLogs(hit.data.auditLogs ?? []);
+        setLoading(false);
+        if (hit.isFresh) return;
+      }
+    }
     try {
       const res = await fetch("/api/approvals", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erro ao carregar fila.");
       setActions(data.actions ?? []);
       setAuditLogs(data.auditLogs ?? []);
+      writePanelCache(cacheKey, data);
     } catch (err) {
       toast({
         type: "error",
@@ -86,7 +101,7 @@ export function ApprovalsClient() {
   }, [toast]);
 
   useEffect(() => {
-    void loadData();
+    void loadData(true);
   }, [loadData]);
 
   const filtered = useMemo(() => {

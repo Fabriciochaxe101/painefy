@@ -10,5 +10,11 @@ export function createClient() {
     );
   }
 
-  return createBrowserClient(url, anonKey);
+  return createBrowserClient(url, anonKey, {
+    realtime: {
+      logger: () => {
+        // Silencia logs verbosos do cliente Realtime no console do navegador
+      },
+    },
+  });
 }

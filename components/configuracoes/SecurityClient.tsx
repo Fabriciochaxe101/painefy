@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { HelpButton } from "@/components/help/HelpButton";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface MfaFactorItem {
   id: string;
@@ -82,12 +83,26 @@ export function SecurityClient({
     }
   }
 
-  const loadFactors = useCallback(async () => {
+  const loadFactors = useCallback(async (swr = false) => {
+    const cacheKey = "settings_security_mfa";
     try {
-      setLoading(true);
+      if (swr) {
+        const hit = readPanelCache<MfaFactorItem[]>(cacheKey, 60_000);
+        if (hit) {
+          setFactors(hit.data);
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      } else {
+        setLoading(true);
+      }
       const { data, error } = await supabase.auth.mfa.listFactors();
       if (error) throw error;
-      setFactors((data?.totp ?? []) as MfaFactorItem[]);
+      const list = (data?.totp ?? []) as MfaFactorItem[];
+      setFactors(list);
+      writePanelCache(cacheKey, list);
     } catch {
       setFactors([]);
     } finally {
@@ -96,7 +111,7 @@ export function SecurityClient({
   }, [supabase]);
 
   useEffect(() => {
-    void loadFactors();
+    void loadFactors(true);
   }, [loadFactors]);
 
   const verifiedFactors = factors.filter((f) => f.status === "verified");

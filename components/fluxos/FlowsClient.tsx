@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   AlertTriangle,
   Bot,
@@ -235,15 +236,16 @@ export function FlowsClient({
   const [testResultUrl, setTestResultUrl] = useState<string | null>(null);
 
   const loadFlows = useCallback(
-    async (preferSelectId?: string) => {
-      setLoading(true);
-      try {
-        const res = await fetch("/api/flows", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) {
-          toast("error", data.error ?? "Erro ao carregar fluxos.");
-          return;
-        }
+    async (preferSelectId?: string, swr = false) => {
+      const cacheKey = "flows";
+      const applyPayload = (data: {
+        flows?: FlowRow[];
+        communities?: CommunityOption[];
+        channels?: ChannelOption[];
+        metricsByFlow?: Record<string, FlowMetric>;
+        templates?: TemplateSummary[];
+        quota?: QuotaInfo | null;
+      }) => {
         const rows: FlowRow[] = data.flows ?? [];
         setFlows(rows);
         setCommunities(data.communities ?? []);
@@ -278,6 +280,35 @@ export function FlowsClient({
           setSelectedId(null);
           setDraft(null);
         }
+      };
+
+      if (swr) {
+        const hit = readPanelCache<{
+          flows?: FlowRow[];
+          communities?: CommunityOption[];
+          channels?: ChannelOption[];
+          metricsByFlow?: Record<string, FlowMetric>;
+          templates?: TemplateSummary[];
+          quota?: QuotaInfo | null;
+        }>(cacheKey);
+        if (hit) {
+          applyPayload(hit.data);
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      }
+
+      try {
+        const res = await fetch("/api/flows", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) {
+          toast("error", data.error ?? "Erro ao carregar fluxos.");
+          return;
+        }
+        writePanelCache(cacheKey, data);
+        applyPayload(data);
       } finally {
         setLoading(false);
       }
@@ -286,7 +317,7 @@ export function FlowsClient({
   );
 
   useEffect(() => {
-    void loadFlows();
+    void loadFlows(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

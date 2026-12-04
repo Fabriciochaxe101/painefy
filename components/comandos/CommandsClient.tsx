@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
 import { HelpButton } from "@/components/help/HelpButton";
 import { ConfigTestButton } from "@/components/help/ConfigTestButton";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface CommunityOption {
   id: string;
@@ -51,19 +52,38 @@ export function CommandsClient() {
   const [deleteTarget, setDeleteTarget] = useState<Command | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const loadCommands = useCallback(async () => {
-    setLoading(true);
+  const loadCommands = useCallback(async (swr = false) => {
+    const cacheKey = "commands";
+    if (swr) {
+      const hit = readPanelCache<{
+        commands: Command[];
+        communities: CommunityOption[];
+      }>(cacheKey);
+      if (hit) {
+        setCommands(hit.data.commands);
+        setCommunities(hit.data.communities);
+        if (hit.data.communities.length > 0 && !communityId) {
+          setCommunityId(hit.data.communities[0].id);
+        }
+        setLoading(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoading(true);
+      }
+    }
     try {
-      const res = await fetch("/api/commands");
+      const res = await fetch("/api/commands", { cache: "no-store" });
       const data = (await res.json()) as {
         commands?: Command[];
         communities?: CommunityOption[];
         error?: string;
       };
       if (!res.ok) throw new Error(data.error || "Erro ao carregar comandos.");
-      setCommands(data.commands ?? []);
+      const nextCmds = data.commands ?? [];
       const comms = data.communities ?? [];
+      setCommands(nextCmds);
       setCommunities(comms);
+      writePanelCache(cacheKey, { commands: nextCmds, communities: comms });
       if (comms.length > 0 && !communityId) {
         setCommunityId(comms[0].id);
       }
@@ -79,7 +99,7 @@ export function CommandsClient() {
   }, [communityId, toast]);
 
   useEffect(() => {
-    void loadCommands();
+    void loadCommands(true);
   }, [loadCommands]);
 
   function openCreateModal() {
@@ -213,9 +233,13 @@ export function CommandsClient() {
         body: JSON.stringify({ enabled: !cmd.enabled }),
       });
       if (!res.ok) throw new Error("Erro ao alterar status.");
-      setCommands((prev) =>
-        prev.map((c) => (c.id === cmd.id ? { ...c, enabled: !c.enabled } : c))
-      );
+      setCommands((prev) => {
+        const next = prev.map((c) =>
+          c.id === cmd.id ? { ...c, enabled: !c.enabled } : c
+        );
+        writePanelCache("commands", { commands: next, communities });
+        return next;
+      });
     } catch {
       toast({
         type: "error",
@@ -233,8 +257,13 @@ export function CommandsClient() {
       });
       if (!res.ok) throw new Error("Erro ao excluir comando.");
       toast({ type: "success", title: "Comando removido" });
+      const deletedId = deleteTarget.id;
       setDeleteTarget(null);
-      setCommands((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      setCommands((prev) => {
+        const next = prev.filter((c) => c.id !== deletedId);
+        writePanelCache("commands", { commands: next, communities });
+        return next;
+      });
     } catch {
       toast({
         type: "error",

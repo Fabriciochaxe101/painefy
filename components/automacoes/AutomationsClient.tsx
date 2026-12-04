@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Platform } from "@/lib/config";
 import { ROUTES } from "@/lib/routes";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   ACTION_LABELS,
   REACTIVE_AUTOMATION_ACTION_TYPES,
@@ -125,7 +126,24 @@ export function AutomationsClient() {
   const [amKeywords, setAmKeywords] = useState("golpe, nitro grátis, scam");
   const [savingAm, setSavingAm] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (swr = false) => {
+    const cacheKey = "automations";
+    if (swr) {
+      const hit = readPanelCache<{
+        automations?: AutomationRow[];
+        communities?: CommunityOption[];
+        channels?: ChannelOption[];
+        logs?: AutomationLog[];
+      }>(cacheKey);
+      if (hit) {
+        setAutomations(hit.data.automations ?? []);
+        setCommunities(hit.data.communities ?? []);
+        setChannels(hit.data.channels ?? []);
+        setLogs(hit.data.logs ?? []);
+        setLoading(false);
+        if (hit.isFresh) return;
+      }
+    }
     try {
       const res = await fetch("/api/automations", { cache: "no-store" });
       const data = await res.json();
@@ -134,6 +152,7 @@ export function AutomationsClient() {
       setCommunities(data.communities ?? []);
       setChannels(data.channels ?? []);
       setLogs(data.logs ?? []);
+      writePanelCache(cacheKey, data);
     } catch (err) {
       toast({
         type: "error",
@@ -146,7 +165,7 @@ export function AutomationsClient() {
   }, [toast]);
 
   useEffect(() => {
-    void loadData();
+    void loadData(true);
   }, [loadData]);
 
   const discordCommunities = useMemo(

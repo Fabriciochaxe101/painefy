@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   AlertTriangle,
   BookOpen,
@@ -100,24 +101,17 @@ export function AiClient() {
   const [docContent, setDocContent] = useState("");
   const [savingDoc, setSavingDoc] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [settingsRes, docsRes] = await Promise.all([
-        fetch("/api/ai/settings", { cache: "no-store" }),
-        fetch("/api/ai/docs", { cache: "no-store" }),
-      ]);
-      const sData = await settingsRes.json();
-      const dData = await docsRes.json();
-      if (!settingsRes.ok) throw new Error(sData.error || "Falha ao carregar IA.");
-
+  const loadAll = useCallback(async (swr = false) => {
+    const cacheKey = "settings_ai";
+    const applyAiPayload = (sData: Record<string, unknown>, dData: Record<string, unknown>) => {
       const conn = sData.connection as WorkspaceAiConnectionSummary;
       setConnection(conn);
       setCanManageKey(Boolean(sData.canManageKey));
-      setSettings(sData.settings);
-      setUsage(sData.usage);
-      setCommunities(sData.communities ?? []);
-      setChannels(sData.channels ?? []);
-      setDocs(dData.docs ?? []);
+      setSettings(sData.settings as AiSettingsRow);
+      setUsage(sData.usage as AiUsageRow);
+      setCommunities((sData.communities as CommunityOption[]) ?? []);
+      setChannels((sData.channels as ChannelOption[]) ?? []);
+      setDocs((dData.docs as KnowledgeDocRow[]) ?? []);
 
       if (conn) {
         setProvider(conn.provider);
@@ -127,6 +121,29 @@ export function AiClient() {
         setModel(resolvedModel);
         setCustomModelMode(!suggested.includes(resolvedModel));
       }
+    };
+
+    try {
+      if (swr) {
+        const hit = readPanelCache<{
+          sData: Record<string, unknown>;
+          dData: Record<string, unknown>;
+        }>(cacheKey, 60_000);
+        if (hit) {
+          applyAiPayload(hit.data.sData, hit.data.dData);
+          setLoading(false);
+          if (hit.isFresh) return;
+        }
+      }
+      const [settingsRes, docsRes] = await Promise.all([
+        fetch("/api/ai/settings", { cache: "no-store" }),
+        fetch("/api/ai/docs", { cache: "no-store" }),
+      ]);
+      const sData = await settingsRes.json();
+      const dData = await docsRes.json();
+      if (!settingsRes.ok) throw new Error(sData.error || "Falha ao carregar IA.");
+      writePanelCache(cacheKey, { sData, dData });
+      applyAiPayload(sData, dData);
     } catch (err) {
       toast({
         type: "error",
@@ -139,7 +156,7 @@ export function AiClient() {
   }, [toast]);
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, [loadAll]);
 
   function handleProviderChange(nextProvider: AiProviderId) {

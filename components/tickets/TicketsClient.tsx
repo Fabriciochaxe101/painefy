@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { Platform } from "@/lib/config";
 import { ROUTES } from "@/lib/routes";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -59,13 +60,27 @@ export function TicketsClient() {
   const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const loadTickets = useCallback(async () => {
+  const loadTickets = useCallback(async (swr = false) => {
+    const cacheKey = "tickets";
+    if (swr) {
+      const hit = readPanelCache<{
+        tickets?: TicketRow[];
+        communities?: CommunityOption[];
+      }>(cacheKey, 30_000);
+      if (hit) {
+        setTickets(hit.data.tickets ?? []);
+        setCommunities(hit.data.communities ?? []);
+        setLoading(false);
+        if (hit.isFresh) return;
+      }
+    }
     try {
       const res = await fetch("/api/tickets", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Erro ao carregar tickets.");
       setTickets(data.tickets ?? []);
       setCommunities(data.communities ?? []);
+      writePanelCache(cacheKey, data);
     } catch (err) {
       toast({
         type: "error",
@@ -78,7 +93,7 @@ export function TicketsClient() {
   }, [toast]);
 
   useEffect(() => {
-    void loadTickets();
+    void loadTickets(true);
   }, [loadTickets]);
 
   const filtered = useMemo(() => {

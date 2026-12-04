@@ -37,6 +37,12 @@ import {
   setAdminDashboardCache,
 } from "../lib/admin/cache.ts";
 import {
+  invalidatePanelCache,
+  readPanelCache,
+  setPanelCacheWorkspace,
+  writePanelCache,
+} from "../lib/client/panel-cache.ts";
+import {
   BLUEPRINT_PRESETS,
   FORBIDDEN_BLUEPRINT_PERM_BITS,
   isTeamPreset,
@@ -615,4 +621,23 @@ test("Super Admin cache: TTL, ETag determinístico e invalidação em mutação"
   invalidateAdminDashboardCache();
   assert.equal(getAdminDashboardCache("super_admin"), null);
   assert.equal(getAdminDashboardCache("support_readonly"), null);
+});
+
+test("CSP WebSocket Realtime + Panel SWR Cache isolado por workspace", () => {
+  const nextCfg = fs.readFileSync(
+    path.join(process.cwd(), "next.config.ts"),
+    "utf8"
+  );
+  assert.match(nextCfg, /connect-src 'self' https: wss:\/\/\*\.supabase\.co/);
+
+  setPanelCacheWorkspace("ws_A");
+  invalidatePanelCache();
+  writePanelCache("commands", [{ id: "1" }]);
+  const hitA = readPanelCache<Array<{ id: string }>>("commands", 45_000);
+  assert.ok(hitA && hitA.isFresh);
+  assert.equal(hitA.data[0].id, "1");
+
+  // Trocar de workspace limpa memória imediatamente evitando vazamento cross-workspace
+  setPanelCacheWorkspace("ws_B");
+  assert.equal(readPanelCache("commands", 45_000), null);
 });

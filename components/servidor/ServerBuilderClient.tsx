@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   AlertTriangle,
   Bot,
@@ -266,22 +267,19 @@ export function ServerBuilderClient({
     [toast]
   );
 
-  const loadOverview = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await fetch("/api/server-builder", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        communities?: CommunityOption[];
-        blueprints?: BlueprintRow[];
-        runs?: BlueprintRunRow[];
-        quota?: QuotaInfo;
-        universalPromptDiscord?: string;
-        universalPromptTelegram?: string;
-        universalPrompt?: string;
-        aiConnection?: AiConnectionSummary;
-        templates?: TemplateSummary[];
-      };
+  const loadOverview = useCallback(async (swr = false) => {
+    const cacheKey = "server_builder_overview";
+    const applyOverview = (json: {
+      communities?: CommunityOption[];
+      blueprints?: BlueprintRow[];
+      runs?: BlueprintRunRow[];
+      quota?: QuotaInfo;
+      universalPromptDiscord?: string;
+      universalPromptTelegram?: string;
+      universalPrompt?: string;
+      aiConnection?: AiConnectionSummary;
+      templates?: TemplateSummary[];
+    }) => {
       const comms = json.communities ?? [];
       setCommunities(comms);
       if (comms[0] && !selectedCommId) {
@@ -307,7 +305,6 @@ export function ServerBuilderClient({
         setSelectedRunId(rList[0].id);
       }
 
-      // Seleciona automaticamente via query ?blueprint=<id> (vindo de /painel/aprovacoes)
       if (typeof window !== "undefined") {
         const bpIdParam = new URLSearchParams(window.location.search).get(
           "blueprint"
@@ -319,6 +316,24 @@ export function ServerBuilderClient({
           }
         }
       }
+    };
+
+    try {
+      if (swr) {
+        const hit = readPanelCache<Parameters<typeof applyOverview>[0]>(cacheKey, 45_000);
+        if (hit) {
+          applyOverview(hit.data);
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      }
+      const res = await fetch("/api/server-builder", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as Parameters<typeof applyOverview>[0];
+      writePanelCache(cacheKey, json);
+      applyOverview(json);
     } finally {
       setLoading(false);
     }
@@ -344,7 +359,7 @@ export function ServerBuilderClient({
   }, []);
 
   useEffect(() => {
-    void loadOverview();
+    void loadOverview(true);
   }, [loadOverview]);
 
   useEffect(() => {

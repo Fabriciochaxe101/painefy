@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   AlertTriangle,
   Check,
@@ -136,13 +137,29 @@ export function BillingPlanClient() {
   const [canceling, setCanceling] = useState(false);
   const [pixQrDataUrl, setPixQrDataUrl] = useState<string | null>(null);
 
-  const loadBilling = useCallback(async (silent = false) => {
+  const loadBilling = useCallback(async (silent = false, swr = false) => {
+    const cacheKey = "billing_subscription";
     try {
-      if (!silent) setLoading(true);
+      if (swr) {
+        const hit = readPanelCache<BillingPayload>(cacheKey, 45_000);
+        if (hit) {
+          setData(hit.data);
+          setBillingName(hit.data.subscription.billing_name ?? "");
+          setBillingTaxId(hit.data.subscription.billing_tax_id ?? "");
+          setBillingEmail(hit.data.subscription.billing_email ?? "");
+          setLoading(false);
+          if (hit.isFresh && !hit.data.pendingInvoice) return;
+        } else if (!silent) {
+          setLoading(true);
+        }
+      } else if (!silent) {
+        setLoading(true);
+      }
       const res = await fetch("/api/billing/subscription", { cache: "no-store" });
       if (!res.ok) return;
       const json = (await res.json()) as BillingPayload;
       setData(json);
+      writePanelCache(cacheKey, json);
       if (!silent) {
         setBillingName(json.subscription.billing_name ?? "");
         setBillingTaxId(json.subscription.billing_tax_id ?? "");
@@ -154,7 +171,7 @@ export function BillingPlanClient() {
   }, []);
 
   useEffect(() => {
-    void loadBilling();
+    void loadBilling(false, true);
   }, [loadBilling]);
 
   useEffect(() => {

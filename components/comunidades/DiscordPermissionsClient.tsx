@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { hasPermBit } from "@/lib/discord/permissions";
 import type { Community } from "@/lib/types/database";
 import type { FullDiscordPermissionsState } from "@/lib/discord/permissions-api";
@@ -49,9 +50,21 @@ export function DiscordPermissionsClient({
   const [rechecking, setRechecking] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const fetchDiagnosis = useCallback(async () => {
+  const fetchDiagnosis = useCallback(async (swr = false) => {
+    const cacheKey = `discord_perms:${community.id}`;
     try {
-      setLoading(true);
+      if (swr) {
+        const hit = readPanelCache<FullDiscordPermissionsState>(cacheKey, 45_000);
+        if (hit) {
+          setState(hit.data);
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      } else {
+        setLoading(true);
+      }
       setLoadError(null);
       const res = await fetch(
         `/api/communities/${community.id}/permissions/diagnose`,
@@ -65,6 +78,7 @@ export function DiscordPermissionsClient({
         throw new Error(data.error || "Não foi possível diagnosticar o servidor.");
       }
       setState(data.state);
+      writePanelCache(cacheKey, data.state);
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : "Falha ao carregar permissões."
@@ -75,7 +89,7 @@ export function DiscordPermissionsClient({
   }, [community.id]);
 
   useEffect(() => {
-    void fetchDiagnosis();
+    void fetchDiagnosis(true);
   }, [fetchDiagnosis]);
 
   async function handleRecheck() {

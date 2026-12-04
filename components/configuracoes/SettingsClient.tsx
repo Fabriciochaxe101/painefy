@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { TelegramLoginButton } from "@/components/auth/TelegramLoginButton";
 import { SettingsNav } from "@/components/configuracoes/SettingsNav";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface MemberRow {
   user_id: string;
@@ -86,10 +87,26 @@ export function SettingsClient({
     }
   }, [urlFeedback, toast]);
 
-  const loadTeam = useCallback(async () => {
-    setLoadingTeam(true);
+  const loadTeam = useCallback(async (swr = false) => {
+    const cacheKey = `settings_team:${initialWorkspace.id}`;
+    if (swr) {
+      const hit = readPanelCache<{
+        members?: MemberRow[];
+        invites?: InviteRow[];
+      }>(cacheKey, 60_000);
+      if (hit) {
+        setMembers(hit.data.members ?? []);
+        setInvites(hit.data.invites ?? []);
+        setLoadingTeam(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoadingTeam(true);
+      }
+    } else {
+      setLoadingTeam(true);
+    }
     try {
-      const res = await fetch("/api/workspaces/members");
+      const res = await fetch("/api/workspaces/members", { cache: "no-store" });
       const data = (await res.json()) as {
         members?: MemberRow[];
         invites?: InviteRow[];
@@ -97,14 +114,15 @@ export function SettingsClient({
       if (res.ok) {
         setMembers(data.members ?? []);
         setInvites(data.invites ?? []);
+        writePanelCache(cacheKey, data);
       }
     } finally {
       setLoadingTeam(false);
     }
-  }, []);
+  }, [initialWorkspace.id]);
 
   useEffect(() => {
-    void loadTeam();
+    void loadTeam(true);
   }, [loadTeam]);
 
   async function handleSaveWorkspace(e: FormEvent) {

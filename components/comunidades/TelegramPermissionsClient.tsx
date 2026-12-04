@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -152,9 +153,23 @@ export function TelegramPermissionsClient({
   );
 
   const fetchDiagnosis = useCallback(
-    async (chatOverride?: string | null) => {
+    async (chatOverride?: string | null, swr = false) => {
+      const cacheKey = `tg_perms:${community.id}:${chatOverride ?? "default"}`;
       try {
-        setLoading(true);
+        if (swr) {
+          const hit = readPanelCache<FullTelegramPermissionsState>(cacheKey, 45_000);
+          if (hit) {
+            setState(hit.data);
+            setSelectedChatId(hit.data.selectedChatId);
+            hydrateChatForms(hit.data, hit.data.selectedChatId);
+            setLoading(false);
+            if (hit.isFresh) return;
+          } else {
+            setLoading(true);
+          }
+        } else {
+          setLoading(true);
+        }
         setLoadError(null);
         const query = chatOverride
           ? `?chatId=${encodeURIComponent(chatOverride)}`
@@ -175,6 +190,7 @@ export function TelegramPermissionsClient({
         setState(data.state);
         setSelectedChatId(data.state.selectedChatId);
         hydrateChatForms(data.state, data.state.selectedChatId);
+        writePanelCache(cacheKey, data.state);
       } catch (err) {
         setLoadError(
           err instanceof Error
@@ -189,7 +205,7 @@ export function TelegramPermissionsClient({
   );
 
   useEffect(() => {
-    void fetchDiagnosis();
+    void fetchDiagnosis(undefined, true);
   }, [fetchDiagnosis]);
 
   async function handleRecheck() {

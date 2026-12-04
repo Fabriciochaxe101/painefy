@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import {
   Activity,
   AlertTriangle,
@@ -123,10 +124,22 @@ export function BotMonitoringClient() {
   const [period, setPeriod] = useState("7d");
 
   const loadMonitoring = useCallback(
-    async (silent = false) => {
+    async (silent = false, swr = false) => {
+      const cacheKey = `monitoring:${communityFilter}:${statusFilter}:${period}`;
       try {
-        if (!silent) setLoading(true);
-        else setRefreshing(true);
+        if (swr) {
+          const hit = readPanelCache<MonitoringResponse>(cacheKey, 30_000);
+          if (hit) {
+            setData(hit.data);
+            setLoading(false);
+            if (hit.isFresh) return;
+          } else if (!silent) {
+            setLoading(true);
+          }
+        } else {
+          if (!silent) setLoading(true);
+          else setRefreshing(true);
+        }
 
         const qs = new URLSearchParams();
         if (communityFilter) qs.set("communityId", communityFilter);
@@ -141,6 +154,7 @@ export function BotMonitoringClient() {
           throw new Error(json.error || "Erro ao carregar monitoramento.");
         }
         setData(json);
+        writePanelCache(cacheKey, json);
       } catch (err) {
         toast({
           type: "error",
@@ -156,7 +170,7 @@ export function BotMonitoringClient() {
   );
 
   useEffect(() => {
-    void loadMonitoring(false);
+    void loadMonitoring(false, true);
   }, [loadMonitoring]);
 
   async function handleAuditCommunity(communityId: string) {

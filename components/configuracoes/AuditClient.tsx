@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface AuditLogRow {
   id: string;
@@ -28,15 +29,29 @@ export function AuditClient() {
   const [actorType, setActorType] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  async function fetchLogs(searchValue = q, actor = actorType) {
+  async function fetchLogs(searchValue = q, actor = actorType, swr = false) {
+    const cacheKey = `audit:${actor}:${searchValue.trim().toLowerCase()}`;
     try {
-      setLoading(true);
+      if (swr) {
+        const hit = readPanelCache<AuditLogRow[]>(cacheKey, 45_000);
+        if (hit) {
+          setLogs(hit.data);
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      } else {
+        setLoading(true);
+      }
       setErrorMsg(null);
       const params = new URLSearchParams();
       if (searchValue.trim()) params.set("q", searchValue.trim());
       if (actor) params.set("actorType", actor);
 
-      const res = await fetch(`/api/audit-logs?${params.toString()}`);
+      const res = await fetch(`/api/audit-logs?${params.toString()}`, {
+        cache: "no-store",
+      });
       const data = (await res.json()) as {
         logs?: AuditLogRow[];
         error?: string;
@@ -45,14 +60,16 @@ export function AuditClient() {
         setErrorMsg(data.error || "Sem permissão para ver logs.");
         return;
       }
-      setLogs(data.logs ?? []);
+      const rows = data.logs ?? [];
+      setLogs(rows);
+      writePanelCache(cacheKey, rows);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    void fetchLogs("", "");
+    void fetchLogs("", "", true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

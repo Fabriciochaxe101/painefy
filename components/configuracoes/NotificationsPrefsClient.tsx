@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface PrefRow {
   event_type:
@@ -63,10 +64,20 @@ export function NotificationsPrefsClient() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/notifications/preferences")
+    const cacheKey = "settings_notif_prefs";
+    const hit = readPanelCache<PrefRow[]>(cacheKey, 60_000);
+    if (hit) {
+      setPrefs(hit.data);
+      setLoading(false);
+      if (hit.isFresh) return () => { active = false; };
+    }
+    fetch("/api/notifications/preferences", { cache: "no-store" })
       .then((r) => r.json())
       .then((data: { preferences?: PrefRow[] }) => {
-        if (active && data.preferences) setPrefs(data.preferences);
+        if (active && data.preferences) {
+          setPrefs(data.preferences);
+          writePanelCache(cacheKey, data.preferences);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -97,6 +108,7 @@ export function NotificationsPrefsClient() {
         body: JSON.stringify({ preferences: prefs }),
       });
       if (!res.ok) throw new Error("Erro ao salvar preferências.");
+      writePanelCache("settings_notif_prefs", prefs);
       toast({ type: "success", title: "Preferências salvas" });
     } catch (err) {
       toast({

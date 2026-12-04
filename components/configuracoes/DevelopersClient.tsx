@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
 import { SettingsNav } from "@/components/configuracoes/SettingsNav";
 import { HelpButton } from "@/components/help/HelpButton";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface ApiKeyRow {
   id: string;
@@ -84,10 +85,28 @@ export function DevelopersClient() {
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyRow | null>(null);
   const [revoking, setRevoking] = useState(false);
 
-  const loadKeys = useCallback(async () => {
-    setLoading(true);
+  const loadKeys = useCallback(async (swr = false) => {
+    const cacheKey = "settings_developers_keys";
+    if (swr) {
+      const hit = readPanelCache<{
+        keys?: ApiKeyRow[];
+        auditLogs?: McpAuditRow[];
+        mcpEnabled?: boolean;
+        planName?: string;
+      }>(cacheKey, 60_000);
+      if (hit) {
+        setKeys(hit.data.keys ?? []);
+        setAuditLogs(hit.data.auditLogs ?? []);
+        setMcpEnabled(Boolean(hit.data.mcpEnabled));
+        if (hit.data.planName) setPlanName(hit.data.planName);
+        setLoading(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoading(true);
+      }
+    }
     try {
-      const res = await fetch("/api/developers/keys");
+      const res = await fetch("/api/developers/keys", { cache: "no-store" });
       const data = (await res.json()) as {
         keys?: ApiKeyRow[];
         auditLogs?: McpAuditRow[];
@@ -100,6 +119,7 @@ export function DevelopersClient() {
       setAuditLogs(data.auditLogs ?? []);
       setMcpEnabled(Boolean(data.mcpEnabled));
       if (data.planName) setPlanName(data.planName);
+      writePanelCache(cacheKey, data);
     } catch (err) {
       toast({
         type: "error",
@@ -112,7 +132,7 @@ export function DevelopersClient() {
   }, [toast]);
 
   useEffect(() => {
-    void loadKeys();
+    void loadKeys(true);
   }, [loadKeys]);
 
   function toggleScope(scope: ApiKeyScope) {

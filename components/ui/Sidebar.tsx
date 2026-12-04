@@ -36,6 +36,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { PainefyLogo } from "@/components/ui/Logo";
+import { invalidatePanelCache, setPanelCacheWorkspace } from "@/lib/client/panel-cache";
 
 interface NavItem {
   href: string;
@@ -118,6 +119,7 @@ export function Sidebar({
       const supabase = createClient();
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
+      invalidatePanelCache();
       router.push(ROUTES.login);
       router.refresh();
     } catch {
@@ -141,6 +143,8 @@ export function Sidebar({
         body: JSON.stringify({ workspaceId: targetId }),
       });
       if (!res.ok) throw new Error("Falha ao alternar workspace.");
+      invalidatePanelCache();
+      setPanelCacheWorkspace(targetId);
       onCloseMobile();
       router.refresh();
     } catch (err) {

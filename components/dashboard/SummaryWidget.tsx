@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface SummaryRow {
   id: string;
@@ -25,19 +26,30 @@ export function SummaryWidget() {
   const [period, setPeriod] = useState<"daily" | "weekly">("daily");
   const [summaries, setSummaries] = useState<SummaryRow[]>([]);
 
-  const loadSummaries = useCallback(async () => {
+  const loadSummaries = useCallback(async (swr = false) => {
+    const cacheKey = "dashboard_summaries";
+    if (swr) {
+      const hit = readPanelCache<SummaryRow[]>(cacheKey, 60_000);
+      if (hit) {
+        setSummaries(hit.data);
+        setLoading(false);
+        if (hit.isFresh) return;
+      }
+    }
     try {
       const res = await fetch("/api/ai/summaries", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setSummaries(data.summaries ?? []);
+      const rows = data.summaries ?? [];
+      setSummaries(rows);
+      writePanelCache(cacheKey, rows);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadSummaries();
+    void loadSummaries(true);
   }, [loadSummaries]);
 
   async function handleGenerate() {

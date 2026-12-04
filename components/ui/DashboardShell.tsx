@@ -11,6 +11,7 @@ import { HelpProvider } from "@/components/help/HelpContext";
 import { TermsAcceptanceGate } from "@/components/legal/TermsAcceptanceGate";
 import { Sidebar, type SidebarWorkspaceItem } from "@/components/ui/Sidebar";
 import { Topbar } from "@/components/ui/Topbar";
+import { setPanelCacheWorkspace } from "@/lib/client/panel-cache";
 
 export interface DashboardShellProps {
   userName?: string | null;
@@ -48,6 +49,8 @@ export function DashboardShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  setPanelCacheWorkspace(workspaceId);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { SettingsNav } from "@/components/configuracoes/SettingsNav";
@@ -45,8 +46,22 @@ export function FlowsSettingsClient({ canManage }: { canManage: boolean }) {
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (swr = false) => {
+    const cacheKey = "settings_flows";
+    if (swr) {
+      const hit = readPanelCache<FlowSettingsData>(cacheKey, 60_000);
+      if (hit) {
+        setDomains(hit.data.dominios_permitidos ?? []);
+        setPrivacyNotice(hit.data.aviso_privacidade_padrao ?? "");
+        setSecretPrefix(hit.data.secret_prefix ?? null);
+        setLoading(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoading(true);
+      }
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await fetch("/api/flows/settings", { cache: "no-store" });
       const data = await res.json();
@@ -58,13 +73,14 @@ export function FlowsSettingsClient({ canManage }: { canManage: boolean }) {
       setDomains(s.dominios_permitidos ?? []);
       setPrivacyNotice(s.aviso_privacidade_padrao ?? "");
       setSecretPrefix(s.secret_prefix ?? null);
+      writePanelCache(cacheKey, s);
     } finally {
       setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load]);
 
   const handleAddDomain = () => {

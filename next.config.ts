@@ -19,7 +19,7 @@ const DEFAULT_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
-  "connect-src 'self' https:",
+  "connect-src 'self' https: wss://*.supabase.co",
   "frame-src 'self' https://oauth.telegram.org https://telegram.org",
   "frame-ancestors 'none'",
 ].join("; ");

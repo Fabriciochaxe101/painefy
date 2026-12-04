@@ -16,6 +16,7 @@ import {
   Webhook,
 } from "lucide-react";
 import { APP_EVENT_TYPES, type AppEventType } from "@/lib/events/constants";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import type { Platform } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -159,10 +160,26 @@ export function WebhooksClient() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const loadOutbound = useCallback(async () => {
-    setLoadingOut(true);
+  const loadOutbound = useCallback(async (swr = false) => {
+    const cacheKey = "webhooks_outbound";
+    if (swr) {
+      const hit = readPanelCache<{
+        endpoints?: EndpointRow[];
+        deliveries?: DeliveryRow[];
+      }>(cacheKey, 45_000);
+      if (hit) {
+        setEndpoints(hit.data.endpoints ?? []);
+        setDeliveries(hit.data.deliveries ?? []);
+        setLoadingOut(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoadingOut(true);
+      }
+    } else {
+      setLoadingOut(true);
+    }
     try {
-      const res = await fetch("/api/webhooks");
+      const res = await fetch("/api/webhooks", { cache: "no-store" });
       const data = (await res.json()) as {
         endpoints?: EndpointRow[];
         deliveries?: DeliveryRow[];
@@ -171,6 +188,7 @@ export function WebhooksClient() {
       if (!res.ok) throw new Error(data.error || "Erro ao carregar webhooks.");
       setEndpoints(data.endpoints ?? []);
       setDeliveries(data.deliveries ?? []);
+      writePanelCache(cacheKey, data);
     } catch (err) {
       toast({
         type: "error",
@@ -182,10 +200,37 @@ export function WebhooksClient() {
     }
   }, [toast]);
 
-  const loadInbound = useCallback(async () => {
-    setLoadingIn(true);
+  const loadInbound = useCallback(async (swr = false) => {
+    const cacheKey = "webhooks_inbound";
+    if (swr) {
+      const hit = readPanelCache<{
+        hooks?: InboundHookRow[];
+        logs?: InboundHookLogRow[];
+        communities?: CommunityOption[];
+        channels?: ChannelOption[];
+      }>(cacheKey, 45_000);
+      if (hit) {
+        setHooks(hit.data.hooks ?? []);
+        setHookLogs(hit.data.logs ?? []);
+        const comms = hit.data.communities ?? [];
+        const chs = hit.data.channels ?? [];
+        setCommunities(comms);
+        setChannels(chs);
+        if (comms.length > 0 && !hookCommId) {
+          setHookCommId(comms[0].id);
+          const firstCh = chs.find((c) => c.community_id === comms[0].id);
+          if (firstCh) setHookChannelId(firstCh.id);
+        }
+        setLoadingIn(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoadingIn(true);
+      }
+    } else {
+      setLoadingIn(true);
+    }
     try {
-      const res = await fetch("/api/inbound-hooks");
+      const res = await fetch("/api/inbound-hooks", { cache: "no-store" });
       const data = (await res.json()) as {
         hooks?: InboundHookRow[];
         logs?: InboundHookLogRow[];
@@ -196,6 +241,7 @@ export function WebhooksClient() {
       if (!res.ok) throw new Error(data.error || "Erro ao carregar hooks.");
       setHooks(data.hooks ?? []);
       setHookLogs(data.logs ?? []);
+      writePanelCache(cacheKey, data);
       const comms = data.communities ?? [];
       const chs = data.channels ?? [];
       setCommunities(comms);
@@ -217,8 +263,8 @@ export function WebhooksClient() {
   }, [hookCommId, toast]);
 
   useEffect(() => {
-    void loadOutbound();
-    void loadInbound();
+    void loadOutbound(true);
+    void loadInbound(true);
   }, [loadOutbound, loadInbound]);
 
   function openCreateEndpoint() {

@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 
 interface CommunityAiItem {
   id: string;
@@ -49,10 +50,30 @@ export function PrivacySettingsClient() {
   const [requests, setRequests] = useState<DataRequestRow[]>([]);
   const [canEdit, setCanEdit] = useState(false);
 
-  async function loadAll() {
+  async function loadAll(swr = false) {
+    const cacheKey = "settings_privacy";
     try {
-      setLoading(true);
-      const res = await fetch("/api/privacy/settings");
+      if (swr) {
+        const hit = readPanelCache<{
+          retentionDays?: number;
+          communities?: CommunityAiItem[];
+          dataRequests?: DataRequestRow[];
+          canEdit?: boolean;
+        }>(cacheKey, 60_000);
+        if (hit) {
+          setRetentionDays(hit.data.retentionDays ?? 365);
+          setCommunities(hit.data.communities ?? []);
+          setRequests(hit.data.dataRequests ?? []);
+          setCanEdit(Boolean(hit.data.canEdit));
+          setLoading(false);
+          if (hit.isFresh) return;
+        } else {
+          setLoading(true);
+        }
+      } else {
+        setLoading(true);
+      }
+      const res = await fetch("/api/privacy/settings", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
         retentionDays?: number;
@@ -64,13 +85,14 @@ export function PrivacySettingsClient() {
       setCommunities(data.communities ?? []);
       setRequests(data.dataRequests ?? []);
       setCanEdit(Boolean(data.canEdit));
+      writePanelCache(cacheKey, data);
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, []);
 
   async function handleSave() {

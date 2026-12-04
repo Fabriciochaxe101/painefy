@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { Platform } from "@/lib/config";
 import { ROUTES } from "@/lib/routes";
+import { readPanelCache, writePanelCache } from "@/lib/client/panel-cache";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input, Textarea } from "@/components/ui/Input";
@@ -127,20 +128,33 @@ export function MembersClient({
     }
   }
 
-  const loadPeople = useCallback(async () => {
-    setLoading(true);
+  const loadPeople = useCallback(async (swr = false) => {
+    const cleanQ = search.trim();
+    const cacheKey = `members:${platform}:${cleanQ.toLowerCase()}`;
+    if (swr) {
+      const hit = readPanelCache<PersonRow[]>(cacheKey, 45_000);
+      if (hit) {
+        setPeople(hit.data);
+        setLoading(false);
+        if (hit.isFresh) return;
+      } else {
+        setLoading(true);
+      }
+    }
     try {
       const params = new URLSearchParams();
-      if (search.trim()) params.set("q", search.trim());
+      if (cleanQ) params.set("q", cleanQ);
       if (platform !== "all") params.set("platform", platform);
 
-      const res = await fetch(`/api/people?${params.toString()}`);
+      const res = await fetch(`/api/people?${params.toString()}`, { cache: "no-store" });
       const data = (await res.json()) as {
         people?: PersonRow[];
         error?: string;
       };
       if (!res.ok) throw new Error(data.error || "Erro ao buscar membros.");
-      setPeople(data.people ?? []);
+      const list = data.people ?? [];
+      setPeople(list);
+      writePanelCache(cacheKey, list);
     } catch (err) {
       toast({
         type: "error",
@@ -153,11 +167,18 @@ export function MembersClient({
   }, [search, platform, toast]);
 
   useEffect(() => {
+    const cleanQ = search.trim();
+    const hit = readPanelCache<PersonRow[]>(`members:${platform}:${cleanQ.toLowerCase()}`, 45_000);
+    if (hit) {
+      setPeople(hit.data);
+      setLoading(false);
+      if (hit.isFresh) return;
+    }
     const timer = window.setTimeout(() => {
-      void loadPeople();
-    }, 200);
+      void loadPeople(true);
+    }, hit ? 0 : 200);
     return () => window.clearTimeout(timer);
-  }, [loadPeople]);
+  }, [loadPeople, platform, search]);
 
   async function openPersonDetail(person: PersonRow) {
     setSelectedPerson(person);
