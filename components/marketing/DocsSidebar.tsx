@@ -163,8 +163,8 @@ export function DocsSidebar() {
       </div>
 
       {/* Sidebar fixa no desktop */}
-      <aside className="hidden lg:block">
-        <div className="scrollbar-none sticky top-24 max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-3xl border border-border-default bg-primary p-5">
+      <aside className="hidden lg:sticky lg:top-24 lg:self-start lg:block">
+        <div className="scrollbar-none max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-3xl border border-border-default bg-primary p-5">
           {navContent}
         </div>
       </aside>
