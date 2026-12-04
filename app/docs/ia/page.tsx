@@ -110,8 +110,11 @@ export default function AiDocsPage() {
               <li><code>get_workspace_stats</code> e <code>get_summary</code></li>
               <li><code>get_platform_requirements</code> (permissões e status)</li>
               <li><code>send_message</code>, <code>delete_message</code>, <code>mute_member</code>, <code>kick_member</code>, <code>ban_member</code>, <code>unban_member</code></li>
-              <li><code>list_commands</code> e <code>create_command</code></li>
+              <li><code>list_commands</code>, <code>upsert_command</code> (<code>!comando</code> ou <code>/comando</code> nativo) e <code>sync_commands</code></li>
             </ul>
+            <p className="mt-2 text-[11px] text-text-secondary">
+              Comandos iniciados com <code>/</code> são registrados automaticamente no menu <code>/</code> do Telegram (<code>setMyCommands</code>) e como Slash Commands na guild do Discord, retornando confirmação em <code>native_slash_sync</code>.
+            </p>
           </div>
           <div className="rounded-xl border border-border-default bg-surface p-3.5 text-xs">
             <p className="font-semibold text-text-primary">

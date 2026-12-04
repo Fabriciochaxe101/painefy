@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { ApiKeyContext, ApiKeyScope } from "@/lib/api/auth";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
+import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
 import { fetchDiscordGuildSnapshot } from "@/lib/server-builder/engine";
 import { fetchTelegramChatSnapshot } from "@/lib/server-builder/telegram-engine";
 import { BLUEPRINT_PRESETS, PRESET_DEFINITIONS } from "@/lib/server-builder/presets";
@@ -466,6 +467,7 @@ export function createCommunityMcpServer(
         "Servidor MCP oficial do Painefy para gestão de comunidades Discord e Telegram.",
         "Sempre consulte get_platform_requirements ou o campo diagnostics de inspect_server_structure ao explicar limitações do bot ao usuário.",
         "Significado de bot_status='connecting': indica o estado do worker Gateway em tempo real; chamadas REST (Inbox, inspect_server_structure e propose_blueprint) continuam operando normalmente se as permissões no Discord/Telegram estiverem corretas.",
+        "Comandos no Discord e Telegram: upsert_command aceita tanto gatilhos de texto (!comando) quanto comandos nativos com barra (/comando). Ao salvar com '/' (ou sem prefixo no Telegram), o Painefy sincroniza automaticamente os comandos nativos via setMyCommands no Telegram e Slash Commands na guild do Discord, retornando confirmação em native_slash_sync (use sync_commands para ressincronizar manualmente).",
         "Permissões Discord comuns faltantes ao criar canais/servidor: 'Gerenciar canais' (MANAGE_CHANNELS, bit 16), 'Gerenciar servidor' (MANAGE_GUILD, bit 32), 'Inserir links' (EMBED_LINKS, bit 16384) e hierarquia de cargo (cargo do bot acima dos cargos gerenciados).",
         "Segurança: propose_blueprint e propose_flow sempre criam aprovação humana em /painel/aprovacoes e nunca alteram o servidor diretamente.",
       ].join(" "),
@@ -826,7 +828,8 @@ export function createCommunityMcpServer(
   server.registerTool(
     "list_commands",
     {
-      description: "Lista os comandos automáticos configurados no workspace.",
+      description:
+        "Lista os comandos automáticos (!gatilho e /comando nativo) configurados no workspace.",
       inputSchema: {
         community_id: z.string().uuid().optional(),
       },
@@ -841,7 +844,15 @@ export function createCommunityMcpServer(
           q = q.eq("community_id", args.community_id);
         }
         const { data } = await q;
-        return { commands: data ?? [] };
+        return {
+          commands: data ?? [],
+          trigger_formats: {
+            slash_native:
+              "Comandos iniciados com '/' (ex.: /ofertas) são registrados no menu '/' do Telegram (setMyCommands) e como Slash Commands nativos no Discord.",
+            text_prefix:
+              "Comandos iniciados com '!' (ex.: !regras) respondem quando digitados como mensagem no chat.",
+          },
+        };
       })
   );
 
@@ -849,11 +860,17 @@ export function createCommunityMcpServer(
   server.registerTool(
     "upsert_command",
     {
-      description: "Cria ou atualiza um comando automático (!gatilho) em uma comunidade.",
+      description:
+        "Cria ou atualiza um comando automático (!gatilho em texto ou /comando nativo) no Discord ou Telegram. Comandos '/' (ou sem prefixo no Telegram) são registrados imediatamente nos comandos nativos da plataforma e confirmados na resposta.",
       inputSchema: {
         id: z.string().uuid().optional(),
         community_id: z.string().uuid(),
-        trigger: z.string().trim().min(1).max(60),
+        trigger: z
+          .string()
+          .trim()
+          .min(1)
+          .max(60)
+          .regex(/^\S+$/, "Gatilho não pode conter espaços (ex.: /regras ou !regras)."),
         response_text: z.string().trim().min(1).max(1900),
         platform_scope: z.enum(["all", "discord", "telegram"]).default("all"),
         enabled: z.boolean().default(true),
@@ -863,18 +880,28 @@ export function createCommunityMcpServer(
       withAudit("upsert_command", "commands:write", args, async () => {
         const { data: comm } = await admin
           .from("communities")
-          .select("id, platform")
+          .select("id, platform, name")
           .eq("id", args.community_id)
           .eq("workspace_id", ctx.workspaceId)
           .maybeSingle();
 
         if (!comm) throw new Error("Comunidade não pertence ao workspace.");
 
+        let normalizedTrigger = args.trigger.trim().toLowerCase();
+        if (
+          comm.platform === "telegram" &&
+          !normalizedTrigger.startsWith("/") &&
+          !normalizedTrigger.startsWith("!")
+        ) {
+          normalizedTrigger = `/${normalizedTrigger}`;
+        }
+
+        let commandRow: Record<string, unknown>;
         if (args.id) {
           const { data: updated, error } = await admin
             .from("commands")
             .update({
-              trigger: args.trigger,
+              trigger: normalizedTrigger,
               response_text: args.response_text,
               platform_scope: args.platform_scope,
               enabled: args.enabled,
@@ -883,29 +910,68 @@ export function createCommunityMcpServer(
             .eq("community_id", args.community_id)
             .select("*")
             .single();
-          if (error) throw new Error(error.message);
-          if (comm.platform === "telegram") {
-            void syncTelegramBotCommands(admin, comm.id).catch(() => undefined);
-          }
-          return { command: updated };
+          if (error || !updated) throw new Error(error?.message ?? "Erro ao atualizar comando.");
+          commandRow = updated as Record<string, unknown>;
+        } else {
+          const { data: created, error } = await admin
+            .from("commands")
+            .insert({
+              community_id: args.community_id,
+              trigger: normalizedTrigger,
+              response_text: args.response_text,
+              platform_scope: args.platform_scope,
+              enabled: args.enabled,
+            })
+            .select("*")
+            .single();
+          if (error || !created) throw new Error(error?.message ?? "Erro ao criar comando.");
+          commandRow = created as Record<string, unknown>;
         }
 
-        const { data: created, error } = await admin
-          .from("commands")
-          .insert({
-            community_id: args.community_id,
-            trigger: args.trigger,
-            response_text: args.response_text,
-            platform_scope: args.platform_scope,
-            enabled: args.enabled,
-          })
-          .select("*")
-          .single();
-        if (error) throw new Error(error.message);
+        let nativeSlashSync: Record<string, unknown> | null = null;
         if (comm.platform === "telegram") {
-          void syncTelegramBotCommands(admin, comm.id).catch(() => undefined);
+          try {
+            const tgSync = await syncTelegramBotCommands(admin, comm.id);
+            nativeSlashSync = {
+              platform: "telegram",
+              ok: true,
+              synced: tgSync.synced,
+              registered: tgSync.registered,
+              skipped: tgSync.skipped,
+              confirmed_in_menu: tgSync.registered.includes(normalizedTrigger),
+            };
+          } catch (syncErr) {
+            nativeSlashSync = {
+              platform: "telegram",
+              ok: false,
+              synced: 0,
+              registered: [],
+              skipped: [],
+              error:
+                syncErr instanceof Error
+                  ? syncErr.message
+                  : "Falha ao registrar comandos no Telegram.",
+            };
+          }
+        } else if (comm.platform === "discord") {
+          const dcSync = await syncDiscordGuildSlashCommandsRest(
+            admin,
+            comm.id,
+            ctx.workspaceId
+          );
+          nativeSlashSync = {
+            platform: "discord",
+            ...dcSync,
+            confirmed_as_slash: dcSync.registered.includes(normalizedTrigger),
+          };
         }
-        return { command: created };
+
+        return {
+          command: commandRow,
+          normalized_trigger: normalizedTrigger,
+          native_slash_sync: nativeSlashSync,
+          summary: `Comando ${normalizedTrigger} salvo em ${comm.name} (${comm.platform}).`,
+        };
       })
   );
 
@@ -1441,6 +1507,62 @@ export function createCommunityMcpServer(
         granted_api_key_scopes: ctx.scopes,
         trusted_api_key: ctx.trusted,
       }))
+  );
+
+  // 24. sync_commands
+  server.registerTool(
+    "sync_commands",
+    {
+      description:
+        "Ressincroniza e confirma imediatamente todos os comandos nativos '/' de uma comunidade Telegram (setMyCommands) ou Discord (Guild Slash Commands).",
+      inputSchema: {
+        community_id: z.string().uuid(),
+      },
+    },
+    async (args) =>
+      withAudit("sync_commands", "commands:write", args, async () => {
+        const { data: comm } = await admin
+          .from("communities")
+          .select("id, name, platform")
+          .eq("id", args.community_id)
+          .eq("workspace_id", ctx.workspaceId)
+          .maybeSingle();
+
+        if (!comm) {
+          throw new Error("Comunidade não pertence ao workspace.");
+        }
+
+        if (comm.platform === "telegram") {
+          const res = await syncTelegramBotCommands(admin, comm.id);
+          return {
+            platform: "telegram",
+            community_id: comm.id,
+            ok: true,
+            synced: res.synced,
+            registered: res.registered,
+            skipped: res.skipped,
+            summary: `${res.synced} comando(s) '/' registrado(s) no Telegram para ${comm.name}.`,
+          };
+        }
+
+        if (comm.platform === "discord") {
+          const res = await syncDiscordGuildSlashCommandsRest(
+            admin,
+            comm.id,
+            ctx.workspaceId
+          );
+          return {
+            platform: "discord",
+            community_id: comm.id,
+            ...res,
+            summary: res.ok
+              ? `${res.synced} Slash Command(s) '/' sincronizado(s) no Discord para ${comm.name}.`
+              : res.error ?? "Falha ao sincronizar Slash Commands no Discord.",
+          };
+        }
+
+        throw new Error(`Plataforma não suportada: ${comm.platform}`);
+      })
   );
 
   return server;

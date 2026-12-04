@@ -239,9 +239,19 @@ export async function ingestInboundMessage(
 
       if (commands && commands.length > 0) {
         matchedCommand =
-          (commands.find(
-            (cmd) => cmd.trigger.trim().toLowerCase() === cleanToken
-          ) as Command | undefined) ?? null;
+          (commands.find((cmd) => {
+            const t = cmd.trigger.trim().toLowerCase();
+            if (t === cleanToken) return true;
+            if (
+              msg.platform === "telegram" &&
+              cleanToken.startsWith("/") &&
+              !t.startsWith("!") &&
+              `/${t.replace(/^\/+/, "")}` === cleanToken
+            ) {
+              return true;
+            }
+            return false;
+          }) as Command | undefined) ?? null;
       }
     }
   }

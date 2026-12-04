@@ -255,6 +255,7 @@ export async function syncTelegramBotCommands(
   communityId: string
 ): Promise<{
   synced: number;
+  registered: string[];
   skipped: Array<{ trigger: string; reason: string }>;
 }> {
   const bot = await getTelegramBotForCommunity(admin, communityId);
@@ -273,7 +274,7 @@ export async function syncTelegramBotCommands(
 
   for (const row of rows ?? []) {
     const raw = row.trigger.trim();
-    const cleaned = raw.replace(/^\/+/, "").split("@")[0].trim();
+    const cleaned = raw.replace(/^\/+/, "").split("@")[0].trim().toLowerCase();
 
     if (!TG_COMMAND_REGEX.test(cleaned)) {
       skipped.push({
@@ -305,7 +306,11 @@ export async function syncTelegramBotCommands(
   }
 
   await bot.api.setMyCommands(tgCommands);
-  return { synced: tgCommands.length, skipped };
+  return {
+    synced: tgCommands.length,
+    registered: tgCommands.map((c) => `/${c.command}`),
+    skipped,
+  };
 }
 
 /**

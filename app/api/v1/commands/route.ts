@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
 import { requireApiKey } from "@/lib/api/auth";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
+import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
 
 const createCommandSchema = z.object({
   community_id: z.string().uuid(),
@@ -74,11 +75,20 @@ export async function POST(request: Request) {
     );
   }
 
+  let normalizedTrigger = parsed.data.trigger.toLowerCase();
+  if (
+    comm.platform === "telegram" &&
+    !normalizedTrigger.startsWith("/") &&
+    !normalizedTrigger.startsWith("!")
+  ) {
+    normalizedTrigger = `/${normalizedTrigger}`;
+  }
+
   const { data: cmd, error } = await admin
     .from("commands")
     .insert({
       community_id: comm.id,
-      trigger: parsed.data.trigger.toLowerCase(),
+      trigger: normalizedTrigger,
       response_text: parsed.data.response_text,
       platform_scope: parsed.data.platform_scope,
       enabled: parsed.data.enabled,
@@ -93,9 +103,28 @@ export async function POST(request: Request) {
     );
   }
 
+  let nativeSlashSync: Record<string, unknown> | null = null;
   if (comm.platform === "telegram") {
-    void syncTelegramBotCommands(admin, comm.id).catch(() => undefined);
+    try {
+      const tg = await syncTelegramBotCommands(admin, comm.id);
+      nativeSlashSync = { platform: "telegram", ok: true, ...tg };
+    } catch (syncErr) {
+      nativeSlashSync = {
+        platform: "telegram",
+        ok: false,
+        error: syncErr instanceof Error ? syncErr.message : "Erro ao sincronizar no Telegram.",
+      };
+    }
+  } else if (comm.platform === "discord" && normalizedTrigger.startsWith("/")) {
+    const dc = await syncDiscordGuildSlashCommandsRest(
+      admin,
+      comm.id,
+      auth.context.workspaceId
+    ).catch(() => null);
+    if (dc) {
+      nativeSlashSync = { platform: "discord", ...dc };
+    }
   }
 
-  return NextResponse.json({ data: cmd }, { status: 201 });
+  return NextResponse.json({ data: cmd, nativeSlashSync }, { status: 201 });
 }

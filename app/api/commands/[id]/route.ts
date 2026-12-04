@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { verifyWorkspaceRole } from "@/lib/workspaces/server";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
+import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 
@@ -116,17 +117,31 @@ export async function PATCH(
 
   let telegramSync: {
     synced: number;
+    registered: string[];
     skipped: Array<{ trigger: string; reason: string }>;
   } | null = null;
+  let discordSlashSync: Awaited<
+    ReturnType<typeof syncDiscordGuildSlashCommandsRest>
+  > | null = null;
   const commObj = Array.isArray(commRaw) ? commRaw[0] : commRaw;
-  if (commObj && "platform" in commObj && (commObj as { platform?: string }).platform === "telegram") {
+  const commPlatform =
+    commObj && "platform" in commObj
+      ? (commObj as { platform?: string }).platform
+      : undefined;
+  if (commPlatform === "telegram") {
     telegramSync = await syncTelegramBotCommands(
       admin,
       existing.community_id
     ).catch(() => null);
+  } else if (commPlatform === "discord") {
+    discordSlashSync = await syncDiscordGuildSlashCommandsRest(
+      admin,
+      existing.community_id,
+      workspaceId
+    ).catch(() => null);
   }
 
-  return NextResponse.json({ command, telegramSync });
+  return NextResponse.json({ command, telegramSync, discordSlashSync });
 }
 
 export async function DELETE(
@@ -194,14 +209,20 @@ export async function DELETE(
   }
 
   const delCommObj = Array.isArray(commRaw) ? commRaw[0] : commRaw;
-  if (
-    delCommObj &&
-    "platform" in delCommObj &&
-    (delCommObj as { platform?: string }).platform === "telegram"
-  ) {
+  const delPlatform =
+    delCommObj && "platform" in delCommObj
+      ? (delCommObj as { platform?: string }).platform
+      : undefined;
+  if (delPlatform === "telegram") {
     void syncTelegramBotCommands(admin, existing.community_id).catch(
       () => undefined
     );
+  } else if (delPlatform === "discord") {
+    void syncDiscordGuildSlashCommandsRest(
+      admin,
+      existing.community_id,
+      workspaceId
+    ).catch(() => undefined);
   }
 
   return NextResponse.json({ ok: true });

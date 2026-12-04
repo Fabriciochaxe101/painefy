@@ -6,6 +6,7 @@ import {
   verifyWorkspaceRole,
 } from "@/lib/workspaces/server";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
+import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
 
 const createCommandSchema = z.object({
   communityId: z.string().uuid("Selecione uma comunidade válida."),
@@ -115,7 +116,14 @@ export async function POST(request: Request) {
     );
   }
 
-  const normalizedTrigger = parsed.data.trigger.toLowerCase();
+  let normalizedTrigger = parsed.data.trigger.toLowerCase();
+  if (
+    community.platform === "telegram" &&
+    !normalizedTrigger.startsWith("/") &&
+    !normalizedTrigger.startsWith("!")
+  ) {
+    normalizedTrigger = `/${normalizedTrigger}`;
+  }
 
   const { data: command, error } = await admin
     .from("commands")
@@ -143,13 +151,27 @@ export async function POST(request: Request) {
 
   let telegramSync: {
     synced: number;
+    registered: string[];
     skipped: Array<{ trigger: string; reason: string }>;
   } | null = null;
+  let discordSlashSync: Awaited<
+    ReturnType<typeof syncDiscordGuildSlashCommandsRest>
+  > | null = null;
+
   if (community.platform === "telegram") {
     telegramSync = await syncTelegramBotCommands(admin, community.id).catch(
       () => null
     );
+  } else if (community.platform === "discord" && normalizedTrigger.startsWith("/")) {
+    discordSlashSync = await syncDiscordGuildSlashCommandsRest(
+      admin,
+      community.id,
+      community.workspace_id
+    ).catch(() => null);
   }
 
-  return NextResponse.json({ command, telegramSync }, { status: 201 });
+  return NextResponse.json(
+    { command, telegramSync, discordSlashSync },
+    { status: 201 }
+  );
 }
