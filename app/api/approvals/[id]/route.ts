@@ -10,6 +10,8 @@ import { executeSensitiveAction } from "@/lib/mcp/executor";
 import { enqueueAndStartBlueprintRun } from "@/lib/server-builder/runner";
 import { enforcePlanQuota } from "@/lib/billing/saas";
 import { validateFlowDefinition } from "@/lib/flows/schema";
+import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
+import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
 import { extractRequestIp, recordAuditLog } from "@/lib/audit";
 import { resolveDiscordBotTokenForCommunity } from "@/lib/discord/bot-token";
 import {
@@ -225,22 +227,26 @@ export async function POST(
       }
 
       const versao = Number(flow.versao ?? 1);
-      await admin.from("flow_versions").upsert(
+      const publishedDef = {
+        nome: validation.definition.nome ?? flow.nome,
+        descricao: validation.definition.descricao,
+        gatilho: validation.definition.gatilho,
+        passos: validation.definition.passos,
+        config: validation.definition.config,
+      };
+      const { error: verUpsertErr } = await admin.from("flow_versions").upsert(
         {
           flow_id: flow.id,
           workspace_id: ctx.workspace.id,
           versao,
-          definicao_json: {
-            nome: validation.definition.nome ?? flow.nome,
-            descricao: validation.definition.descricao,
-            gatilho: validation.definition.gatilho,
-            passos: validation.definition.passos,
-            config: validation.definition.config,
-          },
+          definicao: publishedDef,
           criado_por: ctx.userId,
         },
         { onConflict: "flow_id,versao" }
       );
+      if (verUpsertErr) {
+        throw new Error(`Erro ao publicar versão do fluxo: ${verUpsertErr.message}`);
+      }
 
       await admin
         .from("flows")
@@ -250,6 +256,30 @@ export async function POST(
           updated_at: new Date().toISOString(),
         })
         .eq("id", flow.id);
+
+      // Sincroniza comandos nativos '/' caso o fluxo seja disparado por comando
+      const triggerObj = (validation.definition.gatilho ?? {}) as { tipo?: string };
+      if (triggerObj.tipo === "comando") {
+        let syncQ = admin
+          .from("communities")
+          .select("id, platform")
+          .eq("workspace_id", ctx.workspace.id);
+        if (flow.community_id) {
+          syncQ = syncQ.eq("id", flow.community_id);
+        }
+        const { data: targetComms } = await syncQ;
+        for (const c of targetComms ?? []) {
+          if (c.platform === "telegram") {
+            void syncTelegramBotCommands(admin, c.id).catch(() => undefined);
+          } else if (c.platform === "discord") {
+            void syncDiscordGuildSlashCommandsRest(
+              admin,
+              c.id,
+              ctx.workspace.id
+            ).catch(() => undefined);
+          }
+        }
+      }
 
       await recordAuditLog(admin, {
         workspaceId: ctx.workspace.id,

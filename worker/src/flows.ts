@@ -595,8 +595,17 @@ export async function maybeHandleDiscordKeywordFlow(
     .eq("status", "ativo")
     .or(`community_id.eq.${community.id},community_id.is.null`);
 
+  const firstToken = text.split(/\s+/)[0] ?? "";
   const matched = (flows ?? []).find((f) => {
-    const g = (f.gatilho ?? {}) as { tipo?: string; palavra_chave?: string };
+    const g = (f.gatilho ?? {}) as {
+      tipo?: string;
+      comando?: string;
+      palavra_chave?: string;
+    };
+    if (g.tipo === "comando" && typeof g.comando === "string" && g.comando.trim()) {
+      const cmdClean = g.comando.replace(/^[/!]+/, "").trim().toLowerCase();
+      return firstToken === `/${cmdClean}` || firstToken === `!${cmdClean}`;
+    }
     return (
       g.tipo === "palavra_chave" &&
       typeof g.palavra_chave === "string" &&

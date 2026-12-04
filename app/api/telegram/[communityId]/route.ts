@@ -725,15 +725,35 @@ export async function POST(
       });
     }
 
-    // Executa automações e gatilhos de fluxo em grupo no Telegram
-    if (rawMsg.from && !rawMsg.from.is_bot) {
-      if (rawMsg.chat.type !== "private" && normalized.content.trim()) {
+    // Executa gatilhos de fluxo em grupo/supergrupo/canal (inclusive channel_post sem from)
+    if (!rawMsg.from?.is_bot && rawMsg.chat.type !== "private" && normalized.content.trim()) {
+      try {
         await maybeSendTelegramGroupFlowTrigger(admin, community, {
           chatExternalId: normalized.channelExternalId,
           messageExternalId: normalized.externalMessageId,
           content: normalized.content,
+        });
+      } catch (flowErr) {
+        await recordAuditLog(admin, {
+          workspaceId: community.workspace_id,
+          actorId: "telegram-webhook",
+          actorType: "system",
+          action: "flow.trigger_error",
+          targetType: "channel",
+          targetId: ingestResult.channelId,
+          metadata: {
+            platform: "telegram",
+            error:
+              flowErr instanceof Error
+                ? flowErr.message
+                : "Erro ao disparar fluxo",
+          },
         }).catch(() => undefined);
       }
+    }
+
+    // Executa automações no Telegram
+    if (rawMsg.from && !rawMsg.from.is_bot) {
 
       await runTelegramAutomations(admin, {
         workspaceId: community.workspace_id,

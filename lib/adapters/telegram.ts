@@ -260,13 +260,29 @@ export async function syncTelegramBotCommands(
 }> {
   const bot = await getTelegramBotForCommunity(admin, communityId);
 
-  const { data: rows } = await admin
-    .from("commands")
-    .select("trigger, response_text")
-    .eq("community_id", communityId)
-    .eq("enabled", true)
-    .in("platform_scope", ["all", "telegram"])
-    .order("created_at", { ascending: true });
+  const { data: commRow } = await admin
+    .from("communities")
+    .select("workspace_id")
+    .eq("id", communityId)
+    .maybeSingle();
+
+  const [{ data: rows }, flowsRes] = await Promise.all([
+    admin
+      .from("commands")
+      .select("trigger, response_text")
+      .eq("community_id", communityId)
+      .eq("enabled", true)
+      .in("platform_scope", ["all", "telegram"])
+      .order("created_at", { ascending: true }),
+    commRow?.workspace_id
+      ? admin
+          .from("flows")
+          .select("nome, gatilho")
+          .eq("workspace_id", commRow.workspace_id)
+          .eq("status", "ativo")
+          .or(`community_id.eq.${communityId},community_id.is.null`)
+      : Promise.resolve({ data: [] as Array<{ nome: string; gatilho: unknown }> }),
+  ]);
 
   const seen = new Set<string>();
   const tgCommands: Array<{ command: string; description: string }> = [];
@@ -303,6 +319,17 @@ export async function syncTelegramBotCommands(
 
     tgCommands.push({ command: cleaned, description: desc });
     if (tgCommands.length >= 100) break;
+  }
+
+  for (const fl of flowsRes.data ?? []) {
+    if (tgCommands.length >= 100) break;
+    const g = (fl.gatilho ?? {}) as { tipo?: string; comando?: string };
+    if (g.tipo !== "comando" || typeof g.comando !== "string") continue;
+    const cleaned = g.comando.replace(/^\/+/, "").split("@")[0].trim().toLowerCase();
+    if (!TG_COMMAND_REGEX.test(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    const desc = `Fluxo: ${String(fl.nome || cleaned)}`.replace(/\s+/g, " ").trim().slice(0, 256);
+    tgCommands.push({ command: cleaned, description: desc });
   }
 
   await bot.api.setMyCommands(tgCommands);

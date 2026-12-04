@@ -876,7 +876,7 @@ export async function advanceFlowSession(
       };
     }
 
-    // Carrega versão imutável publicada
+    // Carrega versão imutável publicada (com fallback auto-reparador caso flow_versions tenha falhado antes)
     const { data: versionRow } = await admin
       .from("flow_versions")
       .select("definicao")
@@ -884,7 +884,41 @@ export async function advanceFlowSession(
       .eq("versao", session.flow_versao)
       .maybeSingle();
 
-    const definition = versionRow?.definicao as FlowDefinition | undefined;
+    let definition = versionRow?.definicao as FlowDefinition | undefined;
+    if (!definition?.passos?.length) {
+      const { data: fallbackFlow } = await admin
+        .from("flows")
+        .select("*")
+        .eq("id", session.flow_id)
+        .eq("workspace_id", session.workspace_id)
+        .maybeSingle();
+
+      if (fallbackFlow && Array.isArray(fallbackFlow.passos) && fallbackFlow.passos.length > 0) {
+        definition = {
+          nome: fallbackFlow.nome,
+          descricao: fallbackFlow.descricao ?? "",
+          gatilho: fallbackFlow.gatilho,
+          passos: fallbackFlow.passos,
+          config: fallbackFlow.config,
+        } as FlowDefinition;
+
+        // Auto-repara flow_versions para execuções e callbacks futuros
+        try {
+          await admin.from("flow_versions").upsert(
+            {
+              flow_id: fallbackFlow.id,
+              workspace_id: fallbackFlow.workspace_id,
+              versao: session.flow_versao,
+              definicao: definition,
+            },
+            { onConflict: "flow_id,versao" }
+          );
+        } catch {
+          // Segue execução mesmo se auto-reparo falhar
+        }
+      }
+    }
+
     if (!definition?.passos?.length) {
       throw new Error("Definição publicada do fluxo não encontrada.");
     }

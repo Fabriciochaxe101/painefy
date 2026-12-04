@@ -293,6 +293,57 @@ export async function deliverTelegramFlowEffects(
   }
 }
 
+async function findMatchingTelegramFlow(
+  admin: SupabaseClient,
+  community: { id: string; workspace_id: string },
+  rawText: string
+): Promise<{
+  id: string;
+  nome: string;
+  community_id: string | null;
+  gatilho: { tipo?: string; comando?: string; palavra_chave?: string; label_botao?: string };
+} | null> {
+  const clean = rawText.trim().toLowerCase();
+  if (!clean) return null;
+
+  const firstTokenRaw = clean.split(/\s+/)[0] ?? "";
+  const firstTokenNoBot = firstTokenRaw.includes("@")
+    ? firstTokenRaw.split("@")[0]
+    : firstTokenRaw;
+
+  const { data: activeFlows } = await admin
+    .from("flows")
+    .select("id, nome, community_id, gatilho")
+    .eq("workspace_id", community.workspace_id)
+    .eq("status", "ativo")
+    .or(`community_id.eq.${community.id},community_id.is.null`);
+
+  const candidates = (activeFlows ?? []).filter((f) => {
+    const g = (f.gatilho ?? {}) as {
+      tipo?: string;
+      comando?: string;
+      palavra_chave?: string;
+    };
+    if (g.tipo === "comando" && g.comando) {
+      const trigger = `/${g.comando.replace(/^\/+/, "").trim().toLowerCase()}`;
+      return firstTokenNoBot === trigger;
+    }
+    if (g.tipo === "palavra_chave" && g.palavra_chave) {
+      return clean.includes(g.palavra_chave.trim().toLowerCase());
+    }
+    return false;
+  });
+
+  if (candidates.length === 0) return null;
+  const exactComm = candidates.find((c) => c.community_id === community.id);
+  return (exactComm ?? candidates[0]) as {
+    id: string;
+    nome: string;
+    community_id: string | null;
+    gatilho: { tipo?: string; comando?: string; palavra_chave?: string; label_botao?: string };
+  };
+}
+
 /**
  * Trata mensagens privadas de fluxo NO PRIVADO DO BOT (nunca salva no inbox).
  * Retorna true quando a mensagem foi consumida por fluxo/deep-link.
@@ -373,7 +424,39 @@ export async function handleTelegramPrivateFlowMessage(
         .catch(() => undefined);
       return true;
     }
-    return false;
+
+    // 2b. Se enviou /comando ou palavra-chave de fluxo ativo direto no privado, inicia o fluxo agora
+    const matchedFlow = await findMatchingTelegramFlow(admin, community, text);
+    if (!matchedFlow) return false;
+
+    const res = await startFlowSession(admin, {
+      workspaceId: community.workspace_id,
+      flowId: matchedFlow.id,
+      communityId: community.id,
+      platform: "telegram",
+      externalUserId: msg.userId,
+      username: msg.username,
+    });
+
+    if (!res.ok) {
+      const bot = await getTelegramBotForCommunity(admin, community.id);
+      await bot.api
+        .sendMessage(
+          msg.chatId,
+          res.error || "Não foi possível iniciar o fluxo no momento."
+        )
+        .catch(() => undefined);
+      return true;
+    }
+
+    await deliverTelegramFlowEffects(
+      admin,
+      community.id,
+      msg.chatId,
+      res.effects,
+      res.session?.id
+    );
+    return true;
   }
 
   const adv = await advanceFlowSession(admin, {
@@ -457,17 +540,29 @@ export async function handleTelegramFlowCallback(
   } else if (prefix === "fla") {
     advInput.inputText = extra === "sim" ? "sim" : "nao";
   } else if (prefix === "flo") {
-    // Mapeia índice da opção escolhida a partir da definição da versão
+    // Mapeia índice da opção escolhida a partir da definição da versão (ou fallback na tabela flows)
     const { data: versionRow } = await admin
       .from("flow_versions")
       .select("definicao")
       .eq("flow_id", row.flow_id)
       .eq("versao", row.flow_versao)
       .maybeSingle();
-    const passos =
+    let passos =
       (versionRow?.definicao as {
         passos?: Array<{ id: string; opcoes?: Array<{ valor: string }> }>;
-      })?.passos ?? [];
+      })?.passos ?? null;
+    if (!passos) {
+      const { data: flowFallback } = await admin
+        .from("flows")
+        .select("passos")
+        .eq("id", row.flow_id)
+        .maybeSingle();
+      passos =
+        (flowFallback?.passos as Array<{
+          id: string;
+          opcoes?: Array<{ valor: string }>;
+        }>) ?? [];
+    }
     const cur = passos.find((p) => p.id === row.passo_atual);
     const chosenOpt = cur?.opcoes?.[Number(extra ?? 0)];
     advInput = {
@@ -502,31 +597,11 @@ export async function maybeSendTelegramGroupFlowTrigger(
     content: string;
   }
 ): Promise<boolean> {
-  const clean = input.content.trim().toLowerCase();
-  if (!clean) return false;
-
-  const { data: activeFlows } = await admin
-    .from("flows")
-    .select("id, nome, gatilho")
-    .eq("workspace_id", community.workspace_id)
-    .eq("status", "ativo")
-    .or(`community_id.eq.${community.id},community_id.is.null`);
-
-  const matched = (activeFlows ?? []).find((f) => {
-    const g = (f.gatilho ?? {}) as {
-      tipo?: string;
-      comando?: string;
-      palavra_chave?: string;
-    };
-    if (g.tipo === "comando" && g.comando) {
-      const trigger = `/${g.comando.replace(/^\/+/, "").toLowerCase()}`;
-      return clean === trigger || clean.startsWith(`${trigger} `);
-    }
-    if (g.tipo === "palavra_chave" && g.palavra_chave) {
-      return clean.includes(g.palavra_chave.trim().toLowerCase());
-    }
-    return false;
-  });
+  const matched = await findMatchingTelegramFlow(
+    admin,
+    community,
+    input.content
+  );
 
   if (!matched) return false;
 
@@ -537,7 +612,7 @@ export async function maybeSendTelegramGroupFlowTrigger(
   );
   if (!startUrl) return false;
 
-  const g = (matched.gatilho ?? {}) as { label_botao?: string };
+  const g = matched.gatilho ?? {};
   const btnLabel = g.label_botao || "Continuar no privado";
   const kb = new InlineKeyboard().url(btnLabel, startUrl);
   const { chatId, threadId } = parseTelegramChannelRef(input.chatExternalId);
