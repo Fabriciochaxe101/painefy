@@ -32,7 +32,7 @@ export default async function AdminPage() {
 
   return (
     <div className="min-h-dvh bg-surface text-text-primary">
-      <header className="border-b border-border-default bg-primary">
+      <header className="sticky top-0 z-30 border-b border-border-default bg-primary/95 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
             <PainefyLogo size="sm" />

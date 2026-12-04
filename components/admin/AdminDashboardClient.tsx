@@ -555,51 +555,125 @@ export function AdminDashboardClient({
     );
   }
 
-  const tabs: Array<{ id: AdminTab; label: string; badge?: number }> = [
-    { id: "overview", label: "Visão Geral" },
-    { id: "workspaces", label: "Workspaces", badge: workspaces.length },
-    { id: "billing", label: "Financeiro SaaS", badge: invoices.length },
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof Activity;
+    badge?: number;
+  }> = [
+    { id: "overview", label: "Visão Geral", icon: Activity },
+    { id: "workspaces", label: "Workspaces", icon: Building2, badge: workspaces.length },
+    { id: "billing", label: "Financeiro SaaS", icon: CreditCard, badge: invoices.length },
     {
       id: "queues",
       label: "Filas & Bots",
+      icon: Layers,
       badge: (summary?.outboxFailed ?? 0) + (summary?.webhookDeliveriesFailed ?? 0),
     },
-    { id: "logs", label: "Erros & Auditoria", badge: summary?.errorsCount ?? 0 },
+    { id: "logs", label: "Erros & Auditoria", icon: AlertTriangle, badge: summary?.errorsCount ?? 0 },
     {
       id: "inbox_lgpd",
       label: "Contato & LGPD",
+      icon: Mail,
       badge: (summary?.contactsCount ?? 0) + (summary?.lgpdPendingCount ?? 0),
     },
   ];
 
-  return (
-    <div className="space-y-6">
-      {/* Barra de abas e ações rápidas */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border-default bg-primary p-1.5">
-          {tabs.map((t) => (
+  const renderSidebarNav = () => (
+    <div className="space-y-4">
+      <nav aria-label="Navegação Super Admin" className="flex flex-col gap-1">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
               className={cn(
-                "flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer",
-                tab === t.id
+                "flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left text-xs font-medium transition-colors cursor-pointer",
+                active
                   ? "bg-accent-soft text-accent-soft-text"
                   : "text-text-secondary hover:bg-secondary hover:text-text-primary"
               )}
             >
-              <span>{t.label}</span>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t.label}</span>
+              </span>
               {t.badge !== undefined && t.badge > 0 ? (
-                <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-text-primary">
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                    active
+                      ? "bg-primary text-text-primary"
+                      : "bg-surface text-text-secondary"
+                  )}
+                >
                   {t.badge}
                 </span>
               ) : null}
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </nav>
 
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-2 border-t border-border-default pt-4">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full justify-start"
+          loading={refreshing}
+          leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+          onClick={() => void loadAll(true)}
+        >
+          Atualizar dados
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full justify-start"
+          loading={refreshingTg}
+          leftIcon={<Bot className="h-3.5 w-3.5" />}
+          onClick={handleBatchRefreshTelegram}
+        >
+          Webhooks Telegram (lote)
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="lg:grid lg:grid-cols-[250px_minmax(0,1fr)] lg:items-start lg:gap-8">
+      {/* Navegação mobile/tablet */}
+      <div className="mb-6 space-y-3 lg:hidden">
+        <div className="flex flex-wrap gap-1.5 rounded-2xl border border-border-default bg-primary p-1.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors cursor-pointer",
+                  tab === t.id
+                    ? "bg-accent-soft text-accent-soft-text"
+                    : "text-text-secondary hover:bg-secondary hover:text-text-primary"
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+                {t.badge !== undefined && t.badge > 0 ? (
+                  <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-text-primary">
+                    {t.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="secondary"
             size="sm"
@@ -620,6 +694,16 @@ export function AdminDashboardClient({
           </Button>
         </div>
       </div>
+
+      {/* Sidebar fixa à esquerda no desktop */}
+      <aside className="hidden lg:sticky lg:top-24 lg:self-start lg:block">
+        <div className="scrollbar-none max-h-[calc(100dvh-7.5rem)] overflow-y-auto rounded-3xl border border-border-default bg-primary p-4">
+          {renderSidebarNav()}
+        </div>
+      </aside>
+
+      {/* Conteúdo principal */}
+      <div className="min-w-0 space-y-6">
 
       {/* ABA 1: VISÃO GERAL */}
       {tab === "overview" && summary && (
@@ -1654,6 +1738,7 @@ export function AdminDashboardClient({
           </div>
         </div>
       </Modal>
+      </div>
     </div>
   );
 }
