@@ -32,15 +32,16 @@ function escapeHtml(text: string): string {
 
 /**
  * Gera payload curto assinado HMAC (até 64 chars exigidos pelo parâmetro ?start= do Telegram)
- * formato base64url(<flowId_12>.<ts_b36>.<sig_12>) -> ~42 chars com expiração de 15 min.
+ * usando apenas [A-Za-z0-9_-] (sem ponto ".", pois o Telegram rejeita pontos em ?start=).
+ * Formato: fl_<flowId_32hex>_<exp_base36>_<sig_12> (~55 chars, expira em 15 min).
  */
 export function createTelegramFlowStartParam(
   flowId: string,
   expiresInSec = 900
 ): string {
-  const compactFlow = flowId.replace(/-/g, "");
+  const compactFlow = flowId.replace(/-/g, "").toLowerCase();
   const exp = Math.floor(Date.now() / 1000) + expiresInSec;
-  const body = `${compactFlow}.${exp.toString(36)}`;
+  const body = `${compactFlow}_${exp.toString(36)}`;
   const sig = crypto
     .createHmac("sha256", getDeepLinkSigningKey())
     .update(body)
@@ -52,13 +53,17 @@ export function createTelegramFlowStartParam(
 export function verifyTelegramFlowStartParam(
   param: string
 ): { valid: true; flowId: string } | { valid: false } {
-  if (!param.startsWith("fl_")) return { valid: false };
-  const rest = param.slice(3);
-  const lastUnderscore = rest.lastIndexOf("_");
-  if (lastUnderscore <= 0) return { valid: false };
+  const match = param.match(
+    /^fl_([0-9a-f]{32})[._]([0-9a-z]+)_([A-Za-z0-9_-]{8,24})$/i
+  );
+  if (!match) return { valid: false };
 
-  const body = rest.slice(0, lastUnderscore);
-  const sig = rest.slice(lastUnderscore + 1);
+  const compactFlow = match[1].toLowerCase();
+  const expB36 = match[2].toLowerCase();
+  const sig = match[3];
+  const sep = param.includes(".") ? "." : "_";
+  const body = `${compactFlow}${sep}${expB36}`;
+
   const expectedSig = crypto
     .createHmac("sha256", getDeepLinkSigningKey())
     .update(body)
@@ -67,10 +72,6 @@ export function verifyTelegramFlowStartParam(
 
   if (!timingSafeEqualStr(sig, expectedSig)) return { valid: false };
 
-  const [compactFlow, expB36] = body.split(".");
-  if (!compactFlow || compactFlow.length !== 32 || !expB36) {
-    return { valid: false };
-  }
   const exp = parseInt(expB36, 36);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
     return { valid: false };

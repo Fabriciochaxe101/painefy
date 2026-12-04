@@ -469,4 +469,11 @@ test("Modelos prontos de fluxos, escopos MCP/API v1 e integridade da Landing Pag
     true
   );
   assert.equal(mockupsSrc.includes("Dados ilustrativos"), true);
+
+  const tgFlowsSrc = fs.readFileSync(
+    path.join(process.cwd(), "lib", "flows", "telegram.ts"),
+    "utf8"
+  );
+  assert.equal(tgFlowsSrc.includes("`${compactFlow}.${exp.toString(36)}`"), false);
+  assert.equal(tgFlowsSrc.includes("`${compactFlow}_${exp.toString(36)}`"), true);
 });
