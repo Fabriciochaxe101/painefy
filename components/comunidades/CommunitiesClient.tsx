@@ -331,18 +331,16 @@ export function CommunitiesClient({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {comm.platform === "discord" && (
-                      <Link href={ROUTES.comunidadePermissoes(comm.id)}>
-                        <Button
-                          data-tour="permissions-diagnose-btn"
-                          variant="secondary"
-                          size="sm"
-                          leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
-                        >
-                          Permissões &amp; Segurança
-                        </Button>
-                      </Link>
-                    )}
+                    <Link href={ROUTES.comunidadePermissoes(comm.id)}>
+                      <Button
+                        data-tour="permissions-diagnose-btn"
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                      >
+                        Permissões &amp; Segurança
+                      </Button>
+                    </Link>
                     <Button
                       variant="secondary"
                       size="sm"

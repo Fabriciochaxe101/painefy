@@ -4,6 +4,7 @@ import { getActiveWorkspaceContext } from "@/lib/workspaces/server";
 import { ROUTES } from "@/lib/routes";
 import type { Community } from "@/lib/types/database";
 import { DiscordPermissionsClient } from "@/components/comunidades/DiscordPermissionsClient";
+import { TelegramPermissionsClient } from "@/components/comunidades/TelegramPermissionsClient";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,10 @@ export default async function DiscordPermissionsPage({
 
   if (!community) {
     notFound();
+  }
+
+  if (community.platform === "telegram") {
+    return <TelegramPermissionsClient community={community as Community} />;
   }
 
   if (community.platform !== "discord") {

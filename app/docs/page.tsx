@@ -29,7 +29,7 @@ const GUIDES = [
       "Abra o @BotFather no Telegram, envie /newbot e copie o token gerado.",
       "Ainda no @BotFather, envie /setprivacy, escolha o bot e selecione Disable para ler mensagens de grupos.",
       "No Painefy, cole o token em Adicionar comunidade → Telegram (o webhook seguro é registrado automaticamente).",
-      "Adicione o bot no seu grupo/supergrupo e promova-o a administrador com direitos de apagar mensagens, banir/restringir e convidar usuários.",
+      "Adicione o bot no seu grupo/supergrupo, envie 1 mensagem de teste e promova-o a administrador com direitos de Alterar dados do grupo, Apagar mensagens, Banir usuários, Convidar usuários por link, Fixar mensagens e Gerenciar tópicos (use o guia visual em Comunidades → Permissões & Segurança para conferir em tempo real).",
     ],
   },
   {

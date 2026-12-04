@@ -194,14 +194,23 @@ const PLATFORM_REQUIREMENTS_GUIDE = {
       "No aplicativo do Discord: clique no nome do servidor → Configurações do Servidor → Cargos → selecione o cargo do bot → aba Permissões → ative as permissões pendentes (ou reconvide o bot em Painel → Comunidades → Adicionar Discord). Depois, arraste o cargo do bot para cima dos cargos que ele vai gerenciar.",
   },
   telegram: {
+    painefy_visual_checker_path: "/painel/comunidades/[id]/permissoes",
+    where_to_enable_in_telegram:
+      "1) No chat @BotFather envie /setprivacy → escolha o bot → Disable (e se já estava no grupo, remova e readicione). 2) No grupo do Telegram: nome do grupo → Editar (lápis) → Administradores → Adicionar Administrador → @bot e ative as chaves.",
     botfather_requirements: [
       "No @BotFather envie /setprivacy → escolha o bot → selecione Disable (obrigatório para ler mensagens em grupos; após alterar, remova e readicione o bot no grupo).",
+      "Para habilitar tópicos (equivalente a canais): no grupo do Telegram → Editar (lápis) → Tópicos → Ativar (bots não conseguem ligar o modo Fórum nem criar um grupo novo do zero pela API).",
     ],
     group_admin_permissions: [
       {
         key: "isAdmin",
-        name: "Administrador no grupo/supergrupo",
+        name: "Promovido a Administrador no grupo/supergrupo",
         required_for: "Ler/moderar corretamente e operar tópicos/comandos.",
+      },
+      {
+        key: "canChangeInfo",
+        name: "Alterar dados do grupo",
+        required_for: "Atualizar título e descrição via Painel ou Montador/MCP.",
       },
       {
         key: "canDeleteMessages",
@@ -210,23 +219,23 @@ const PLATFORM_REQUIREMENTS_GUIDE = {
       },
       {
         key: "canRestrictMembers",
-        name: "Banir / restringir usuários",
-        required_for: "Mute, kick e ban em membros.",
+        name: "Banir usuários",
+        required_for: "Permissões globais dos membros, Captcha, Mute, Kick e Ban.",
       },
       {
-        key: "canManageTopics",
-        name: "Gerenciar tópicos",
-        required_for: "Criar e organizar tópicos de fórum via Montador/MCP.",
-      },
-      {
-        key: "canChangeInfo",
-        name: "Alterar dados do grupo",
-        required_for: "Atualizar título/descrição via Montador/MCP.",
+        key: "canInviteUsers",
+        name: "Convidar usuários por link",
+        required_for: "Links de convite e gerenciamento de entrada.",
       },
       {
         key: "canPinMessages",
         name: "Fixar mensagens",
         required_for: "Fixar regras ou avisos no Montador/MCP.",
+      },
+      {
+        key: "canManageTopics",
+        name: "Gerenciar tópicos",
+        required_for: "Criar, renomear e fechar tópicos de fórum via Painel ou Montador/MCP.",
       },
     ],
   },

@@ -248,17 +248,17 @@ export default function AiDocsPage() {
 
           <div className="space-y-2 rounded-xl border border-border-default bg-surface p-4 text-xs">
             <p className="text-sm font-semibold text-text-primary">
-              Telegram · Permissões no grupo e @BotFather
+              Telegram · @BotFather, Administrador &amp; Tópicos (Fórum)
             </p>
             <ul className="space-y-1.5 text-text-secondary">
               <li>
-                <strong className="text-text-primary">Privacy Mode:</strong> envie <code>/setprivacy</code> → <code>Disable</code> no <code>@BotFather</code> (e readicione o bot ao grupo caso altere depois).
+                <strong className="text-text-primary">No @BotFather:</strong> envie <code>/setprivacy</code> → <code>Disable</code> para ler mensagens comuns do grupo (readicione o bot se já estiver no grupo).
               </li>
               <li>
-                <strong className="text-text-primary">Administrador do grupo:</strong> conceda direitos de <em>Apagar mensagens</em>, <em>Banir usuários</em>, <em>Alterar dados do grupo</em>, <em>Fixar mensagens</em> e <em>Gerenciar tópicos</em> (em supergrupos com fórum).
+                <strong className="text-text-primary">No Grupo (Editar → Administradores → @bot):</strong> ative <em>Alterar dados do grupo</em>, <em>Apagar mensagens</em>, <em>Banir usuários</em>, <em>Convidar usuários por link</em>, <em>Fixar mensagens</em> e <em>Gerenciar tópicos</em>.
               </li>
               <li>
-                <strong className="text-text-primary">Diagnóstico automático no MCP:</strong> use as tools <code>get_platform_requirements</code> e <code>inspect_server_structure</code> para consultar exatamente o que falta em cada comunidade.
+                <strong className="text-text-primary">Tópicos &amp; Guia Visual:</strong> para criar/organizar tópicos via Painefy/MCP, ligue <em>Editar → Tópicos</em> no grupo do Telegram. Confira o espelho visual ao vivo em <code>Comunidades → Permissões &amp; Segurança</code>.
               </li>
             </ul>
           </div>
