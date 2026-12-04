@@ -23,6 +23,7 @@ export interface DashboardShellProps {
   notificationUnreadCount?: number;
   criticalAlerts?: string[];
   requiresTermsAcceptance?: boolean;
+  isSuperAdmin?: boolean;
   children: ReactNode;
 }
 
@@ -37,6 +38,7 @@ export function DashboardShell({
   notificationUnreadCount = 0,
   criticalAlerts = [],
   requiresTermsAcceptance = false,
+  isSuperAdmin = false,
   children,
 }: DashboardShellProps) {
   const pathname = usePathname();
@@ -69,6 +71,7 @@ export function DashboardShell({
         workspaceName={workspaceName}
         workspaces={workspaces}
         unreadCount={unreadCount}
+        isSuperAdmin={isSuperAdmin}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((prev) => !prev)}
         mobileOpen={mobileOpen}

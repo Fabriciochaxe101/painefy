@@ -54,7 +54,7 @@ export default async function PainelLayout({
       .map((c) => c.name);
   }
 
-  const [{ count: notifUnreadCount }, { data: acceptanceRow }] =
+  const [{ count: notifUnreadCount }, { data: acceptanceRow }, { data: appAdminRow }] =
     await Promise.all([
       admin
         .from("notifications")
@@ -68,6 +68,13 @@ export default async function PainelLayout({
             .eq("user_id", user.id)
             .eq("version", LEGAL_CONFIG.termsVersion)
             .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      user
+        ? admin
+            .from("app_admins")
+            .select("role")
+            .eq("user_id", user.id)
             .maybeSingle()
         : Promise.resolve({ data: null }),
     ]);
@@ -90,6 +97,7 @@ export default async function PainelLayout({
       notificationUnreadCount={notifUnreadCount ?? 0}
       criticalAlerts={criticalAlerts}
       requiresTermsAcceptance={Boolean(user && !acceptanceRow)}
+      isSuperAdmin={Boolean(appAdminRow)}
     >
       {children}
     </DashboardShell>

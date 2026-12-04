@@ -33,7 +33,7 @@ export default async function AdminPage() {
   return (
     <div className="min-h-dvh bg-surface text-text-primary">
       <header className="border-b border-border-default bg-primary">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
             <PainefyLogo size="sm" />
             <span className="text-base font-semibold">
@@ -49,16 +49,20 @@ export default async function AdminPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-        <h1 className="text-3xl font-light tracking-tight">
-          Operação e Workspaces ({appAdmin.role})
-        </h1>
-        <p className="mt-2 text-sm text-text-secondary">
-          Monitoramento interno de clientes, saúde das integrações, logs persistentes de erro e inspeção auditada somente leitura.
-        </p>
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-light tracking-tight">
+              Central Super Admin ({appAdmin.role})
+            </h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Visão global do site: workspaces, financeiro SaaS, saúde dos bots/workers, filas, erros e LGPD.
+            </p>
+          </div>
+        </div>
 
-        <div className="mt-8">
-          <AdminDashboardClient />
+        <div className="mt-6">
+          <AdminDashboardClient adminRole={appAdmin.role} />
         </div>
       </main>
     </div>

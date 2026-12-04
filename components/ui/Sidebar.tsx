@@ -18,6 +18,7 @@ import {
   Plus,
   Radio,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   LogOut,
   X,
@@ -57,6 +58,7 @@ export interface SidebarProps {
   workspaceName?: string | null;
   workspaces?: SidebarWorkspaceItem[];
   unreadCount?: number;
+  isSuperAdmin?: boolean;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
@@ -71,6 +73,7 @@ export function Sidebar({
   workspaceName,
   workspaces = [],
   unreadCount = 0,
+  isSuperAdmin = false,
   collapsed,
   onToggleCollapse,
   mobileOpen,
@@ -104,6 +107,9 @@ export function Sidebar({
     { href: ROUTES.aprovacoes, label: "Aprovações", icon: ShieldCheck },
     { href: ROUTES.comunidades, label: "Comunidades", icon: Radio },
     { href: ROUTES.configuracoes, label: "Configurações", icon: Settings },
+    ...(isSuperAdmin
+      ? [{ href: ROUTES.admin, label: "Super Admin", icon: ShieldAlert }]
+      : []),
   ];
 
   async function handleSignOut() {
