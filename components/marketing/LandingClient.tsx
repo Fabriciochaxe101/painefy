@@ -42,7 +42,7 @@ const FEATURES = [
     icon: Inbox,
     title: "Inbox unificado",
     description:
-      "Atenda canais do Discord, fóruns, threads e grupos/tópicos do Telegram em tempo real no mesmo lugar.",
+      "Atenda canais do Discord, fóruns, threads e grupos/tópicos do Telegram em tempo real — com modo Multichat para até 4 chats lado a lado.",
   },
   {
     icon: ShieldCheck,
@@ -52,9 +52,9 @@ const FEATURES = [
   },
   {
     icon: Terminal,
-    title: "Comandos e automações",
+    title: "Comandos ricos e automações",
     description:
-      "Slash commands no Discord, setMyCommands no Telegram, boas-vindas, anti-link, anti-spam e captcha.",
+      "Slash commands no Discord, setMyCommands no Telegram, embeds visuais, grade de botões, respostas efêmeras, cooldown, aliases e captcha.",
   },
   {
     icon: FolderTree,
@@ -66,7 +66,7 @@ const FEATURES = [
     icon: GitBranch,
     title: "Fluxos de conversa",
     description:
-      "Atendimento em etapas no Discord e Telegram com perguntas validadas, webhooks externos e abertura de tickets.",
+      "Jornadas com ramificações condicionais, comando /voltar, múltipla escolha, simulador de testes, webhooks externos e abertura de tickets.",
   },
   {
     icon: Ticket,
@@ -76,9 +76,9 @@ const FEATURES = [
   },
   {
     icon: Sparkles,
-    title: "IA com a sua própria chave",
+    title: "IA BYOK e 28 ferramentas MCP",
     description:
-      "IA com a sua própria chave (Anthropic, OpenAI ou Gemini); você paga direto ao provedor. Também aceita agentes MCP ou colar planos JSON.",
+      "Conecte sua própria chave (Anthropic, OpenAI ou Gemini) sem markup na API, use agentes MCP com 28 ferramentas ou cole planos JSON.",
   },
   {
     icon: Webhook,
@@ -92,7 +92,7 @@ const COMPARISON_ROWS = [
   {
     need: "Atender Discord e Telegram juntos",
     before: "Discord + Telegram + bots separados",
-    after: "Inbox único com atalhos e histórico unificado",
+    after: "Inbox único com modo Multichat (até 4 chats lado a lado)",
   },
   {
     need: "Organizar tickets e pedidos de ajuda",
@@ -102,7 +102,7 @@ const COMPARISON_ROWS = [
   {
     need: "Comandos, anti-spam e captchas",
     before: "Vários bots separados sem histórico único",
-    after: "Regras, comandos e fluxos centralizados com auditoria",
+    after: "Comandos ricos, regras e fluxos centralizados com auditoria",
   },
   {
     need: "Controle de equipe e LGPD",
@@ -114,8 +114,8 @@ const COMPARISON_ROWS = [
 const HOW_IT_WORKS_STEPS = [
   {
     num: "01",
-    title: "Conecte seus bots oficiais",
-    desc: "Autorize o bot oficial do Discord via OAuth2 e cadastre seu bot do Telegram criado no @BotFather em poucos minutos.",
+    title: "Conecte bot oficial ou bot próprio",
+    desc: "Autorize o bot oficial ou conecte seu bot próprio do Discord via OAuth2, cadastre seu bot do Telegram no @BotFather e valide canais no Raio-X.",
   },
   {
     num: "02",
@@ -155,7 +155,7 @@ const AUDIENCES = [
 const FAQS = [
   {
     q: "É permitido pelo Discord e Telegram?",
-    a: "Sim. Operamos 100% via bots oficiais (Discord Bot Gateway/OAuth2 e Telegram Bot API via @BotFather). Nunca solicitamos sua senha nem usamos selfbots.",
+    a: "Sim. Operamos 100% via APIs e bots oficiais (bot oficial ou bot próprio do Discord via Bot Gateway/OAuth2 e Telegram Bot API via @BotFather). Nunca solicitamos sua senha nem usamos selfbots.",
   },
   {
     q: "Vocês guardam minhas mensagens e respostas dos fluxos?",
@@ -275,6 +275,9 @@ export function LandingClient({
               </Button>
             </Link>
           </div>
+          <p className="mt-4 text-xs text-text-secondary">
+            Sem cartão de crédito · Plano Grátis contínuo · 5 minutos para conectar
+          </p>
         </div>
 
         {/* Card gradiente azul com mockup do Inbox */}
@@ -285,22 +288,34 @@ export function LandingClient({
 
       {/* FAIXA FUNCIONA COM */}
       <section className="border-y border-border-default bg-surface py-6 sm:py-8">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-4 px-4 text-xs text-text-secondary sm:gap-8 sm:px-6 sm:text-sm lg:gap-10 lg:px-10">
-          <span className="text-xs font-semibold uppercase tracking-wider">
-            Funciona com
-          </span>
-          <span className="inline-flex items-center gap-2 font-medium text-text-primary">
-            <DiscordIcon className="h-5 w-5 text-discord" />
-            Discord (bots oficiais)
-          </span>
-          <span className="inline-flex items-center gap-2 font-medium text-text-primary">
-            <TelegramIcon className="h-5 w-5 text-telegram" />
-            Telegram (grupos, canais e fóruns)
-          </span>
-          <span className="inline-flex items-center gap-2 font-medium text-text-primary">
-            <Bot className="h-4 w-4 text-accent" />
-            Anthropic · OpenAI · Gemini · MCP
-          </span>
+        <div className="mx-auto max-w-7xl space-y-4 px-4 sm:px-6 lg:px-10">
+          <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-text-secondary sm:gap-8 sm:text-sm lg:gap-10">
+            <span className="text-xs font-semibold uppercase tracking-wider">
+              Funciona com
+            </span>
+            <span className="inline-flex items-center gap-2 font-medium text-text-primary">
+              <DiscordIcon className="h-5 w-5 text-discord" />
+              Discord (bot oficial ou próprio)
+            </span>
+            <span className="inline-flex items-center gap-2 font-medium text-text-primary">
+              <TelegramIcon className="h-5 w-5 text-telegram" />
+              Telegram (grupos, canais e fóruns)
+            </span>
+            <span className="inline-flex items-center gap-2 font-medium text-text-primary">
+              <Bot className="h-4 w-4 text-accent" />
+              Anthropic · OpenAI · Gemini · MCP
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 border-t border-border-default/70 pt-4 text-xs text-text-secondary">
+            <span className="font-medium text-text-primary">28 ferramentas MCP</span>
+            <span aria-hidden="true" className="hidden text-border-default sm:inline">·</span>
+            <span className="font-medium text-text-primary">Até 4 chats simultâneos no Inbox</span>
+            <span aria-hidden="true" className="hidden text-border-default sm:inline">·</span>
+            <span className="font-medium text-text-primary">5 papéis RBAC + auditoria</span>
+            <span aria-hidden="true" className="hidden text-border-default sm:inline">·</span>
+            <span className="font-medium text-text-primary">BYOK sem markup na IA</span>
+          </div>
         </div>
       </section>
 
@@ -356,16 +371,16 @@ export function LandingClient({
                 Métricas ao vivo e saúde dos bots em segundos
               </h3>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Acompanhe volume de mensagens, membros ativos, comandos executados e status das integrações Discord e Telegram logo ao entrar.
+                Acompanhe volume de mensagens, membros ativos, comandos executados e saúde dos bots oficiais ou próprios no Discord e Telegram logo ao entrar.
               </p>
               <ul className="space-y-2 text-sm text-text-secondary">
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>Monitoramento automático de permissões, hierarquia e webhook</span>
+                  <span>Monitoramento Multi-Bot em tempo real de hierarquia e webhooks</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>Resumo diário de tickets, bloqueios e atividade</span>
+                  <span>Raio-X de permissões por canal e tópico para prevenir bloqueios</span>
                 </li>
               </ul>
             </div>
@@ -412,12 +427,12 @@ export function LandingClient({
                 Regras Quando → Se → Então e comandos sincronizados
               </h3>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Automatize boas-vindas, captcha de entrada contra raids no Telegram, anti-link, anti-spam e comandos /regras ou /suporte nas duas redes.
+                Automatize boas-vindas, captcha de entrada contra raids no Telegram, anti-link, anti-spam e comandos /slash com embeds, grade de botões clicáveis, respostas efêmeras, cooldown e aliases.
               </p>
               <ul className="space-y-2 text-sm text-text-secondary">
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>Ative ou pause qualquer regra sem mexer em código</span>
+                  <span>Publique comandos ricos e regras visuais sem mexer em código</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
@@ -468,16 +483,16 @@ export function LandingClient({
                 Atendimento em etapas no privado do Discord e Telegram
               </h3>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Crie jornadas interativas com botões, perguntas validadas, condições, abertura de tickets e chamadas HTTPS para seu sistema externo (exibindo Pix copia e cola ou link devolvido por ele sem armazenar dados bancários no painel).
+                Crie jornadas com ramificações condicionais, comando /voltar, múltipla escolha, botões, abertura de tickets e chamadas HTTPS para seu sistema externo (exibindo Pix copia e cola ou link devolvido por ele sem armazenar dados bancários no painel).
               </p>
               <ul className="space-y-2 text-sm text-text-secondary">
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>Modelos prontos, simulador ao vivo e proteção SSRF + allowlist + HMAC</span>
+                  <span>Modelos prontos, simulador de testes (dry-run) e proteção SSRF + allowlist + HMAC</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span>Aviso de privacidade LGPD e limpeza automática após conclusão</span>
+                  <span>Diagnóstico zero-PII, aviso LGPD e limpeza automática após conclusão</span>
                 </li>
               </ul>
             </div>
@@ -499,7 +514,7 @@ export function LandingClient({
                 Traga sua própria IA ou integre por chave de API e MCP
               </h3>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Conecte uma chave própria da Anthropic (Claude), OpenAI ou Gemini, integre ferramentas de montador e fluxos via chave de API e servidor MCP, ou use a opção de colar plano em qualquer IA.
+                Conecte uma chave própria da Anthropic (Claude), OpenAI ou Gemini sem markup, integre agentes por API e servidor MCP com 28 ferramentas (montador, fluxos V2, comandos e diagnóstico) ou cole planos JSON de qualquer IA.
               </p>
               <div className="pt-1">
                 <Link
@@ -682,7 +697,7 @@ export function LandingClient({
                 Pronto para automações, sistemas externos e MCP
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-text-secondary">
-                Integre seu backend, n8n ou agentes MCP usando chaves com escopo granular e fila de aprovações para ações sensíveis, montagem de servidores e fluxos.
+                Integre seu backend, n8n ou agentes MCP com 28 ferramentas prontas usando chaves de escopo granular e fila de aprovações para servidor, comandos e fluxos V2.
               </p>
             </div>
 
@@ -708,7 +723,7 @@ export function LandingClient({
               <ul className="mt-5 space-y-3 text-sm text-text-secondary">
                 <li className="flex items-start gap-2.5">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                  Bots oficiais no Discord e Telegram, sem nunca pedir sua senha.
+                  Bots oficiais ou bot próprio do Discord e Telegram via @BotFather, sem nunca pedir sua senha.
                 </li>
                 <li className="flex items-start gap-2.5">
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />
@@ -796,6 +811,14 @@ export function LandingClient({
             <Link href={isAuthenticated ? ROUTES.painel : ROUTES.login}>
               <Button variant="white" className="h-12 px-7">
                 {isAuthenticated ? "Abrir painel" : "Começar grátis agora"}
+              </Button>
+            </Link>
+            <Link href={ROUTES.contato}>
+              <Button
+                variant="ghost"
+                className="h-12 border border-white/25 px-7 text-white hover:bg-white/10 hover:text-white"
+              >
+                Falar com a equipe
               </Button>
             </Link>
           </div>
