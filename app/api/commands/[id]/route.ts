@@ -4,6 +4,10 @@ import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { verifyWorkspaceRole } from "@/lib/workspaces/server";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
 import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
+import {
+  commandComponentsConfigSchema,
+  commandEmbedConfigSchema,
+} from "@/lib/commands/schema";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 
@@ -18,6 +22,15 @@ const updateCommandSchema = z.object({
   responseText: z.string().trim().min(1).max(2000).optional(),
   platformScope: z.enum(["all", "discord", "telegram"]).optional(),
   enabled: z.boolean().optional(),
+  description: z.string().trim().max(100).nullable().optional(),
+  ephemeral: z.boolean().optional(),
+  allowDm: z.boolean().optional(),
+  cooldownSeconds: z.number().int().min(0).max(86400).optional(),
+  aliases: z.array(z.string().trim().min(2).max(32)).max(15).optional(),
+  allowedRoleIds: z.array(z.string().trim().max(64)).max(30).optional(),
+  allowedChannelIds: z.array(z.string().trim().max(64)).max(50).optional(),
+  embedConfig: commandEmbedConfigSchema.nullable().optional(),
+  componentsConfig: commandComponentsConfigSchema.nullable().optional(),
 });
 
 export async function PATCH(
@@ -100,6 +113,33 @@ export async function PATCH(
   if (parsed.data.enabled !== undefined) {
     updates.enabled = parsed.data.enabled;
   }
+  if (parsed.data.description !== undefined) {
+    updates.description = parsed.data.description;
+  }
+  if (parsed.data.ephemeral !== undefined) {
+    updates.ephemeral = parsed.data.ephemeral;
+  }
+  if (parsed.data.allowDm !== undefined) {
+    updates.allow_dm = parsed.data.allowDm;
+  }
+  if (parsed.data.cooldownSeconds !== undefined) {
+    updates.cooldown_seconds = parsed.data.cooldownSeconds;
+  }
+  if (parsed.data.aliases !== undefined) {
+    updates.aliases = parsed.data.aliases.map((a) => a.toLowerCase());
+  }
+  if (parsed.data.allowedRoleIds !== undefined) {
+    updates.allowed_role_ids = parsed.data.allowedRoleIds;
+  }
+  if (parsed.data.allowedChannelIds !== undefined) {
+    updates.allowed_channel_ids = parsed.data.allowedChannelIds;
+  }
+  if (parsed.data.embedConfig !== undefined) {
+    updates.embed_config = parsed.data.embedConfig;
+  }
+  if (parsed.data.componentsConfig !== undefined) {
+    updates.components_config = parsed.data.componentsConfig;
+  }
 
   const { data: command, error } = await admin
     .from("commands")
@@ -109,6 +149,15 @@ export async function PATCH(
     .single();
 
   if (error || !command) {
+    if (error?.code === "42703" || error?.code === "PGRST204") {
+      return NextResponse.json(
+        {
+          error:
+            "Aplique a migration 0037_rich_commands.sql no Supabase para editar configurações avançadas de comandos.",
+        },
+        { status: 400 }
+      );
+    }
     return NextResponse.json(
       { error: "Erro ao atualizar comando." },
       { status: error?.code === "23505" ? 409 : 500 }

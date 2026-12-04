@@ -52,6 +52,7 @@ export const mensagemStepSchema = z.object({
   texto: z.string().trim().min(1, "Texto da mensagem é obrigatório.").max(1900),
   imagem_url: z.string().trim().url().max(500).optional(),
   botoes: z.array(flowButtonSchema).max(5).optional().default([]),
+  colunas: z.number().int().min(1).max(3).optional(),
   next_passo: stepIdSchema.optional(),
 });
 
@@ -74,10 +75,12 @@ export const perguntarStepSchema = z.object({
     }),
   subtipo: z.enum(PERGUNTAR_SUBTYPES),
   obrigatorio: z.boolean().optional().default(true),
+  valor_padrao: z.string().trim().max(120).optional(),
   min: z.number().optional(),
   max: z.number().optional(),
   regex: z.string().max(200).optional(),
   opcoes: z.array(perguntarOptionSchema).max(10).optional().default([]),
+  colunas: z.number().int().min(1).max(3).optional(),
   mensagem_erro: z.string().trim().max(300).optional(),
   max_tentativas: z.number().int().min(1).max(10).optional().default(3),
   next_passo: stepIdSchema.optional(),
@@ -232,6 +235,24 @@ export const flowConfigSchema = z.object({
     .max(30)
     .optional()
     .default([]),
+  plataformas: z
+    .array(z.enum(["discord", "telegram"]))
+    .max(2)
+    .optional()
+    .default([]),
+  canais_permitidos: z
+    .array(z.string().trim().max(64))
+    .max(30)
+    .optional()
+    .default([]),
+  cargos_permitidos: z
+    .array(z.string().trim().max(64))
+    .max(30)
+    .optional()
+    .default([]),
+  permitir_voltar: z.boolean().optional().default(true),
+  permitir_reiniciar: z.boolean().optional().default(true),
+  permitir_multiplas_sessoes: z.boolean().optional().default(false),
 });
 
 export const flowDefinitionSchema = z.object({
@@ -387,8 +408,12 @@ export function validateFlowDefinition(
       }
     }
 
-    if (step.tipo === "perguntar" && step.subtipo === "escolha" && step.opcoes.length < 2) {
-      errors.push(`Pergunta "${step.id}" do tipo escolha precisa de pelo menos 2 opções.`);
+    if (
+      step.tipo === "perguntar" &&
+      (step.subtipo === "escolha" || step.subtipo === "multi_escolha") &&
+      step.opcoes.length < 2
+    ) {
+      errors.push(`Pergunta "${step.id}" do tipo ${step.subtipo} precisa de pelo menos 2 opções.`);
     }
 
     if (step.tipo === "perguntar" && step.regex) {
@@ -503,37 +528,60 @@ export function validateFlowDefinition(
 }
 
 export function getFlowDefinitionJsonSchema(): Record<string, unknown> {
+  const stepIdSchemaJson = { type: "string", pattern: "^[a-zA-Z0-9_-]+$", maxLength: 48 };
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     title: "PainefyConversationalFlowV1",
     type: "object",
     required: ["passos"],
+    template_interpolation:
+      "Use {{nome_da_variavel}} em 'texto', 'rotulo', 'body_template' ou 'acoes[].text' para inserir respostas coletadas anteriormente.",
+    navigation_commands:
+      "Durante a sessão ativa, o usuário pode enviar /voltar, /pular (quando a pergunta for opcional), /reiniciar ou /cancelar (também aceitos como botões no Discord/Telegram).",
     properties: {
       nome: { type: "string", minLength: 2, maxLength: 120 },
       descricao: { type: "string", maxLength: 400 },
       gatilho: {
         type: "object",
         properties: {
-          tipo: { type: "string", enum: ["botao", "comando", "palavra_chave"] },
-          comando: { type: "string", maxLength: 32 },
+          tipo: { type: "string", enum: ["botao", "comando", "palavra_chave"], default: "botao" },
+          comando: { type: "string", maxLength: 32, description: "Sem barra inicial, ex: 'catalogo' ou 'comprar'." },
           palavra_chave: { type: "string", maxLength: 64 },
-          label_botao: { type: "string", maxLength: 80 },
+          canal_id: { type: "string", format: "uuid" },
+          label_botao: { type: "string", maxLength: 80, default: "Iniciar atendimento" },
         },
       },
       config: {
         type: "object",
         properties: {
           timeout_minutos: { type: "integer", minimum: 1, maximum: 1440, default: 15 },
-          max_inicios_por_usuario_hora: {
-            type: "integer",
-            minimum: 1,
-            maximum: 100,
-            default: 3,
-          },
+          max_inicios_por_usuario_hora: { type: "integer", minimum: 1, maximum: 100, default: 3 },
           aviso_privacidade: { type: "string", maxLength: 1000 },
           consentimento_obrigatorio: { type: "boolean", default: true },
           retencao_horas: { type: "integer", minimum: 1, maximum: 720, default: 24 },
-          dominios_permitidos: { type: "array", items: { type: "string" } },
+          dominios_permitidos: { type: "array", items: { type: "string" }, maxItems: 30 },
+          plataformas: {
+            type: "array",
+            items: { type: "string", enum: ["discord", "telegram"] },
+            description: "Lista vazia permite ambas as plataformas.",
+          },
+          canais_permitidos: {
+            type: "array",
+            items: { type: "string" },
+            description: "IDs externos ou internos de canais onde o fluxo pode iniciar (vazio = qualquer canal).",
+          },
+          cargos_permitidos: {
+            type: "array",
+            items: { type: "string" },
+            description: "IDs de cargos do Discord permitidos para iniciar o fluxo (vazio = todos).",
+          },
+          permitir_voltar: { type: "boolean", default: true },
+          permitir_reiniciar: { type: "boolean", default: true },
+          permitir_multiplas_sessoes: {
+            type: "boolean",
+            default: false,
+            description: "Se false, encerra ou bloqueia sessão duplicada para o mesmo usuário.",
+          },
         },
       },
       passos: {
@@ -541,27 +589,231 @@ export function getFlowDefinitionJsonSchema(): Record<string, unknown> {
         minItems: 1,
         maxItems: FLOW_LIMITS.maxSteps,
         items: {
-          type: "object",
-          required: ["id", "tipo"],
-          properties: {
-            id: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" },
-            tipo: {
-              type: "string",
-              enum: [
-                "mensagem",
-                "perguntar",
-                "condicao",
-                "requisicao_http",
-                "mostrar_cobranca_externa",
-                "aguardar_evento",
-                "acoes",
-                "fim",
-              ],
+          oneOf: [
+            {
+              type: "object",
+              title: "mensagem",
+              required: ["id", "tipo", "texto"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "mensagem" },
+                texto: { type: "string", minLength: 1, maxLength: 1900 },
+                imagem_url: { type: "string", format: "uri", maxLength: 500 },
+                colunas: { type: "integer", minimum: 1, maximum: 3, default: 1, description: "Botões por linha (1 a 3)." },
+                botoes: {
+                  type: "array",
+                  maxItems: 5,
+                  items: {
+                    type: "object",
+                    required: ["label"],
+                    properties: {
+                      label: { type: "string", minLength: 1, maxLength: 80 },
+                      next_passo: stepIdSchemaJson,
+                    },
+                  },
+                },
+                next_passo: stepIdSchemaJson,
+              },
             },
-          },
+            {
+              type: "object",
+              title: "perguntar",
+              required: ["id", "tipo", "chave", "rotulo", "subtipo"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "perguntar" },
+                chave: { type: "string", pattern: "^[a-zA-Z0-9_]+$", maxLength: 48 },
+                rotulo: { type: "string", minLength: 1, maxLength: 300 },
+                subtipo: { type: "string", enum: [...PERGUNTAR_SUBTYPES] },
+                obrigatorio: { type: "boolean", default: true },
+                valor_padrao: { type: "string", maxLength: 120, description: "Usado se o usuário pular uma pergunta opcional." },
+                min: { type: "number" },
+                max: { type: "number" },
+                regex: { type: "string", maxLength: 200 },
+                colunas: { type: "integer", minimum: 1, maximum: 3, default: 1, description: "Botões por linha para escolha/multi_escolha." },
+                opcoes: {
+                  type: "array",
+                  maxItems: 10,
+                  items: {
+                    type: "object",
+                    required: ["label", "valor"],
+                    properties: {
+                      label: { type: "string", minLength: 1, maxLength: 80 },
+                      valor: { type: "string", minLength: 1, maxLength: 80 },
+                    },
+                  },
+                },
+                mensagem_erro: { type: "string", maxLength: 300 },
+                max_tentativas: { type: "integer", minimum: 1, maximum: 10, default: 3 },
+                next_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "condicao",
+              required: ["id", "tipo", "var", "operador", "then_passo", "else_passo"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "condicao" },
+                var: { type: "string", minLength: 1, maxLength: 64 },
+                operador: { type: "string", enum: ["igual", "diferente", "contem", "maior", "menor", "existe"] },
+                valor: { type: ["string", "number", "boolean"] },
+                then_passo: stepIdSchemaJson,
+                else_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "requisicao_http",
+              required: ["id", "tipo", "url"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "requisicao_http" },
+                url: { type: "string", format: "uri", pattern: "^https://" },
+                body_template: { type: "object", additionalProperties: true },
+                output_map: {
+                  type: "object",
+                  properties: {
+                    reference: { type: "string", default: "reference" },
+                    pix_code: { type: "string", default: "pix_code" },
+                    checkout_url: { type: "string", default: "checkout_url" },
+                    expires_at: { type: "string", default: "expires_at" },
+                    message: { type: "string", default: "message" },
+                  },
+                },
+                erro_passo: stepIdSchemaJson,
+                next_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "mostrar_cobranca_externa",
+              required: ["id", "tipo"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "mostrar_cobranca_externa" },
+                titulo: { type: "string", maxLength: 120, default: "Pagamento externo" },
+                texto: { type: "string", maxLength: 1000 },
+                pix_code_var: { type: "string", default: "pix_code" },
+                checkout_url_var: { type: "string", default: "checkout_url" },
+                expires_at_var: { type: "string", default: "expires_at" },
+                mostrar_botao_ja_paguei: { type: "boolean", default: true },
+                ja_paguei_passo: stepIdSchemaJson,
+                next_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "aguardar_evento",
+              required: ["id", "tipo"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "aguardar_evento" },
+                evento: { type: "string", default: "payment_confirmed" },
+                referencia_var: { type: "string", default: "reference" },
+                timeout_minutos: { type: "integer", minimum: 1, maximum: 1440, default: 15 },
+                timeout_passo: stepIdSchemaJson,
+                next_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "acoes",
+              required: ["id", "tipo", "acoes"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "acoes" },
+                acoes: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 10,
+                  items: {
+                    type: "object",
+                    required: ["type"],
+                    properties: {
+                      type: { type: "string", enum: [...ALLOWED_FLOW_STEP_ACTIONS] },
+                      role_id: { type: "string" },
+                      text: { type: "string" },
+                      channel_id: { type: "string", format: "uuid" },
+                      event_type: { type: "string" },
+                      url: { type: "string", format: "uri" },
+                      titulo: { type: "string" },
+                    },
+                  },
+                },
+                next_passo: stepIdSchemaJson,
+              },
+            },
+            {
+              type: "object",
+              title: "fim",
+              required: ["id", "tipo"],
+              properties: {
+                id: stepIdSchemaJson,
+                tipo: { const: "fim" },
+                texto: { type: "string", maxLength: 1500 },
+              },
+            },
+          ],
         },
       },
     },
+    examples: [
+      {
+        nome: "Pedido de Serviço com Ramificação",
+        gatilho: { tipo: "comando", comando: "pedido", label_botao: "Fazer pedido" },
+        config: { permitir_voltar: true, consentimento_obrigatorio: false },
+        passos: [
+          {
+            id: "tipo_servico",
+            tipo: "perguntar",
+            chave: "servico",
+            rotulo: "Escolha o serviço:",
+            subtipo: "escolha",
+            colunas: 2,
+            opcoes: [
+              { label: "Visualizações", valor: "views" },
+              { label: "Seguidores", valor: "seguidores" },
+            ],
+            next_passo: "check_views",
+          },
+          {
+            id: "check_views",
+            tipo: "condicao",
+            var: "servico",
+            operador: "igual",
+            valor: "views",
+            then_passo: "formato",
+            else_passo: "link",
+          },
+          {
+            id: "formato",
+            tipo: "perguntar",
+            chave: "formato",
+            rotulo: "Qual o formato?",
+            subtipo: "escolha",
+            opcoes: [
+              { label: "Reels", valor: "reels" },
+              { label: "Stories", valor: "stories" },
+            ],
+            next_passo: "link",
+          },
+          {
+            id: "link",
+            tipo: "perguntar",
+            chave: "url",
+            rotulo: "Envie a URL do perfil ou post:",
+            subtipo: "url",
+            next_passo: "resumo",
+          },
+          {
+            id: "resumo",
+            tipo: "fim",
+            texto: "Pedido registrado! Serviço: {{servico}} | URL: {{url}}",
+          },
+        ],
+      },
+    ],
   };
 }
 
@@ -598,7 +850,9 @@ export function validateAnswerForQuestion(
   }
 
   if (!trimmed) {
-    if (!step.obrigatorio) return { ok: true, value: "" };
+    if (!step.obrigatorio) {
+      return { ok: true, value: step.valor_padrao?.trim() ?? "" };
+    }
     return { ok: false, error: customErr || "Esta resposta é obrigatória." };
   }
 
@@ -670,6 +924,55 @@ export function validateAnswerForQuestion(
       return { ok: true, value: false };
     }
     return { ok: false, error: customErr || 'Responda com "Sim" ou "Não".' };
+  }
+
+  if (step.subtipo === "url") {
+    try {
+      const parsedUrl = new URL(trimmed);
+      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+        return {
+          ok: false,
+          error: customErr || "Informe uma URL válida começando com https:// ou http://.",
+        };
+      }
+      if (step.max !== undefined && trimmed.length > step.max) {
+        return { ok: false, error: customErr || `Máximo de ${step.max} caracteres permitido.` };
+      }
+      return { ok: true, value: parsedUrl.toString().slice(0, 500) };
+    } catch {
+      return {
+        ok: false,
+        error: customErr || "Informe uma URL válida começando com https:// ou http://.",
+      };
+    }
+  }
+
+  if (step.subtipo === "multi_escolha") {
+    const tokens = trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) {
+      return { ok: false, error: customErr || "Escolha pelo menos uma opção." };
+    }
+    const matchedValues: string[] = [];
+    for (const token of tokens) {
+      const found = step.opcoes.find(
+        (opt) =>
+          opt.valor.toLowerCase() === token.toLowerCase() ||
+          opt.label.toLowerCase() === token.toLowerCase()
+      );
+      if (!found) {
+        return {
+          ok: false,
+          error: customErr || `Opção inválida "${token}". Separe múltiplas opções por vírgula.`,
+        };
+      }
+      if (!matchedValues.includes(found.valor)) {
+        matchedValues.push(found.valor);
+      }
+    }
+    return { ok: true, value: matchedValues.join(",") };
   }
 
   const match = step.opcoes.find(
@@ -894,4 +1197,177 @@ export async function generatePixQrPngBuffer(pixCode: string): Promise<Buffer> {
     margin: 2,
     errorCorrectionLevel: "M",
   });
+}
+
+export interface FlowSimulationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  path: string[];
+  messages: Array<{ step_id: string; tipo: string; text: string }>;
+  vars: Record<string, unknown>;
+  finished: boolean;
+  awaiting_step?: string;
+}
+
+export function simulateFlowExecution(
+  rawDefinition: unknown,
+  sampleAnswers: Record<string, string | number | boolean> = {}
+): FlowSimulationResult {
+  const checked = validateFlowDefinition(rawDefinition);
+  if (!checked.valid || !checked.definition) {
+    return {
+      valid: false,
+      errors: checked.errors,
+      warnings: checked.warnings,
+      path: [],
+      messages: [],
+      vars: {},
+      finished: false,
+    };
+  }
+
+  const def = checked.definition;
+  const stepMap = new Map(def.passos.map((s) => [s.id, s]));
+  const vars: Record<string, unknown> = { ...sampleAnswers };
+  const path: string[] = [];
+  const messages: Array<{ step_id: string; tipo: string; text: string }> = [];
+  const errors: string[] = [...checked.errors];
+  let currentId: string | undefined = def.passos[0]?.id;
+  let finished = false;
+  let awaitingStep: string | undefined;
+
+  for (let i = 0; i < 40 && currentId; i++) {
+    const step = stepMap.get(currentId);
+    if (!step) {
+      errors.push(`Passo "${currentId}" não encontrado durante simulação.`);
+      break;
+    }
+    path.push(step.id);
+
+    if (step.tipo === "mensagem") {
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: interpolateFlowTemplate(step.texto, vars),
+      });
+      if (step.botoes.length > 0 && !step.next_passo) {
+        const chosen = step.botoes.find(
+          (b) =>
+            String(sampleAnswers[step.id] ?? "").toLowerCase() === b.label.toLowerCase() ||
+            Boolean(b.next_passo)
+        );
+        currentId = chosen?.next_passo;
+        if (!currentId) {
+          finished = true;
+        }
+      } else {
+        currentId = step.next_passo;
+        if (!currentId) finished = true;
+      }
+      continue;
+    }
+
+    if (step.tipo === "perguntar") {
+      const promptText = interpolateFlowTemplate(step.rotulo, vars);
+      messages.push({ step_id: step.id, tipo: step.tipo, text: promptText });
+      const rawVal =
+        sampleAnswers[step.chave] ?? sampleAnswers[step.id] ?? step.valor_padrao;
+      if (rawVal === undefined) {
+        awaitingStep = step.id;
+        break;
+      }
+      const res = validateAnswerForQuestion(step, String(rawVal));
+      if (!res.ok) {
+        errors.push(`Passo "${step.id}" (${step.chave}): ${res.error}`);
+        awaitingStep = step.id;
+        break;
+      }
+      vars[step.chave] = res.value;
+      currentId = step.next_passo;
+      if (!currentId) finished = true;
+      continue;
+    }
+
+    if (step.tipo === "condicao") {
+      const ok = evaluateFlowCondition(step, vars);
+      currentId = ok ? step.then_passo : step.else_passo;
+      continue;
+    }
+
+    if (step.tipo === "requisicao_http") {
+      const map = step.output_map ?? {};
+      vars[map.reference ?? "reference"] = vars[map.reference ?? "reference"] ?? "sim-ref-001";
+      vars[map.pix_code ?? "pix_code"] =
+        vars[map.pix_code ?? "pix_code"] ?? "00020126580014br.gov.bcb.pix0136simulado5204000053039865802BR";
+      vars[map.checkout_url ?? "checkout_url"] =
+        vars[map.checkout_url ?? "checkout_url"] ?? "https://checkout.exemplo.com/sim";
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: `[HTTP simulado -> ${step.url}]`,
+      });
+      currentId = step.next_passo;
+      if (!currentId) finished = true;
+      continue;
+    }
+
+    if (step.tipo === "mostrar_cobranca_externa") {
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: interpolateFlowTemplate(step.texto || step.titulo, vars),
+      });
+      currentId = step.ja_paguei_passo || step.next_passo;
+      if (!currentId) finished = true;
+      continue;
+    }
+
+    if (step.tipo === "aguardar_evento") {
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: `[Aguardando evento "${step.evento}"]`,
+      });
+      currentId = step.next_passo;
+      if (!currentId) finished = true;
+      continue;
+    }
+
+    if (step.tipo === "acoes") {
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: `[Ações: ${step.acoes.map((a) => a.type).join(", ")}]`,
+      });
+      currentId = step.next_passo;
+      if (!currentId) finished = true;
+      continue;
+    }
+
+    if (step.tipo === "fim") {
+      messages.push({
+        step_id: step.id,
+        tipo: step.tipo,
+        text: interpolateFlowTemplate(step.texto ?? "Atendimento finalizado.", vars),
+      });
+      finished = true;
+      currentId = undefined;
+    }
+  }
+
+  if (path.length >= 40 && !finished && !awaitingStep) {
+    errors.push("Simulação interrompida após 40 etapas (possível loop).");
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings: checked.warnings,
+    path,
+    messages,
+    vars,
+    finished,
+    awaiting_step: awaitingStep,
+  };
 }

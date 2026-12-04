@@ -82,8 +82,10 @@ const SUBTYPE_LABELS: Record<PerguntarSubtype, string> = {
   numero: "Número decimal",
   inteiro: "Número inteiro",
   escolha: "Múltipla escolha (botões)",
+  multi_escolha: "Seleção múltipla (várias opções)",
   telefone_br: "Telefone (BR)",
   email: "E-mail",
+  url: "Link / URL (https://)",
   sim_nao: "Sim ou Não",
 };
 
@@ -397,28 +399,45 @@ export function FlowStepEditorCard({
               </label>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-text-secondary">
                     Botões opcionais (máx. 5)
                   </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={(step.botoes?.length ?? 0) >= 5}
-                    leftIcon={<Plus className="h-3.5 w-3.5" />}
-                    onClick={() =>
-                      onChange({
-                        ...step,
-                        botoes: [
-                          ...(step.botoes ?? []),
-                          { label: "Continuar", next_passo: undefined },
-                        ],
-                      })
-                    }
-                  >
-                    Botão
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={step.colunas ?? 1}
+                      onChange={(e) =>
+                        onChange({
+                          ...step,
+                          colunas: Number(e.target.value),
+                        })
+                      }
+                      className="rounded-input border border-border-default bg-primary px-2 py-1 text-xs"
+                      title="Botões por linha"
+                    >
+                      <option value={1}>1 col</option>
+                      <option value={2}>2 cols</option>
+                      <option value={3}>3 cols</option>
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={(step.botoes?.length ?? 0) >= 5}
+                      leftIcon={<Plus className="h-3.5 w-3.5" />}
+                      onClick={() =>
+                        onChange({
+                          ...step,
+                          botoes: [
+                            ...(step.botoes ?? []),
+                            { label: "Continuar", next_passo: undefined },
+                          ],
+                        })
+                      }
+                    >
+                      Botão
+                    </Button>
+                  </div>
                 </div>
                 {(step.botoes ?? []).map((btn, btnIdx) => (
                   <div
@@ -540,13 +559,29 @@ export function FlowStepEditorCard({
                 </p>
               ) : null}
 
-              {step.subtipo === "escolha" ? (
+              {step.subtipo === "escolha" || step.subtipo === "multi_escolha" ? (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-text-secondary">
-                      Opções de escolha (máx. 10)
+                      Opções ({step.subtipo === "multi_escolha" ? "várias selecionáveis" : "única"}, máx. 10)
                     </span>
-                    <Button
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={step.colunas ?? 1}
+                        onChange={(e) =>
+                          onChange({
+                            ...step,
+                            colunas: Number(e.target.value),
+                          })
+                        }
+                        className="rounded-input border border-border-default bg-primary px-2 py-1 text-xs"
+                        title="Botões por linha"
+                      >
+                        <option value={1}>1 col</option>
+                        <option value={2}>2 cols</option>
+                        <option value={3}>3 cols</option>
+                      </select>
+                      <Button
                       type="button"
                       size="sm"
                       variant="secondary"
@@ -567,6 +602,7 @@ export function FlowStepEditorCard({
                     >
                       Opção
                     </Button>
+                    </div>
                   </div>
                   {(step.opcoes ?? []).map((opt, optIdx) => (
                     <div key={optIdx} className="flex items-center gap-2">

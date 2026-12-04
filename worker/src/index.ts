@@ -12,6 +12,7 @@ import {
   type ManagedBotSession,
 } from "./bot-manager.js";
 import {
+  handleDiscordCommandButton,
   handleSlashCommandInteraction,
   invalidateCommandsCache,
   syncGuildSlashCommands,
@@ -541,6 +542,8 @@ function bindClientEventHandlers(
     if (interaction.isButton()) {
       const handledFlow = await handleDiscordFlowButton(admin, interaction);
       if (handledFlow) return;
+      const handledCmdBtn = await handleDiscordCommandButton(admin, interaction);
+      if (handledCmdBtn) return;
       await handleDiscordButtonInteraction(admin, interaction);
       return;
     }

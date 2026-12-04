@@ -29,6 +29,12 @@ interface FlowEffect {
   passoId?: string;
   texto?: string;
   imagemUrl?: string;
+  colunas?: number;
+  allowBack?: boolean;
+  allowSkip?: boolean;
+  obrigatorio?: boolean;
+  valorPadrao?: string;
+  selectedValues?: string[];
   botoes?: Array<{ label: string; nextPasso?: string; index: number }>;
   chave?: string;
   rotulo?: string;
@@ -149,16 +155,30 @@ async function renderDiscordFlowEffects(
     if (eff.type === "send_message") {
       if (eff.texto) textChunks.push(eff.texto);
       if (eff.botoes && eff.botoes.length > 0 && sessionId) {
-        const btnRow = new ActionRowBuilder<ButtonBuilder>();
-        for (const b of eff.botoes.slice(0, 5)) {
-          btnRow.addComponents(
-            new ButtonBuilder()
-              .setCustomId(`flow_btn:${sessionId}:${b.index}`)
-              .setLabel(b.label.slice(0, 80))
-              .setStyle(ButtonStyle.Primary)
+        const cols = Math.max(1, Math.min(5, Number(eff.colunas ?? 1)));
+        const maxRows = eff.allowBack ? 4 : 5;
+        for (let i = 0; i < eff.botoes.length && rows.length < maxRows; i += cols) {
+          const btnRow = new ActionRowBuilder<ButtonBuilder>();
+          for (const b of eff.botoes.slice(i, i + cols)) {
+            btnRow.addComponents(
+              new ButtonBuilder()
+                .setCustomId(`flow_btn:${sessionId}:${b.index}`)
+                .setLabel(b.label.slice(0, 80))
+                .setStyle(ButtonStyle.Primary)
+            );
+          }
+          rows.push(btnRow);
+        }
+        if (eff.allowBack && rows.length < 5) {
+          rows.push(
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+              new ButtonBuilder()
+                .setCustomId(`flow_back:${sessionId}`)
+                .setLabel("← Voltar")
+                .setStyle(ButtonStyle.Secondary)
+            )
           );
         }
-        rows.push(btnRow);
       }
       continue;
     }
@@ -167,33 +187,88 @@ async function renderDiscordFlowEffects(
       const errPrefix = eff.erro ? `⚠️ ${eff.erro}\n` : "";
       textChunks.push(`${errPrefix}**${eff.rotulo ?? "Informe os dados"}**`);
 
-      if (eff.subtipo === "escolha" && eff.opcoes && sessionId) {
-        for (let i = 0; i < eff.opcoes.length; i += 5) {
-          const slice = eff.opcoes.slice(i, i + 5);
+      if (
+        (eff.subtipo === "escolha" || eff.subtipo === "multi_escolha") &&
+        eff.opcoes &&
+        sessionId
+      ) {
+        const cols = Math.max(1, Math.min(5, Number(eff.colunas ?? 1)));
+        const selectedSet = new Set(eff.selectedValues ?? []);
+        const maxOptionRows = eff.subtipo === "multi_escolha" || eff.allowBack || eff.allowSkip ? 4 : 5;
+        for (let i = 0; i < eff.opcoes.length && rows.length < maxOptionRows; i += cols) {
+          const slice = eff.opcoes.slice(i, i + cols);
           const optRow = new ActionRowBuilder<ButtonBuilder>();
           slice.forEach((opt, offset) => {
+            const isSelected = selectedSet.has(opt.valor);
             optRow.addComponents(
               new ButtonBuilder()
-                .setCustomId(`flow_opt:${sessionId}:${i + offset}`)
-                .setLabel(opt.label.slice(0, 80))
-                .setStyle(ButtonStyle.Primary)
+                .setCustomId(
+                  eff.subtipo === "multi_escolha"
+                    ? `flow_mopt:${sessionId}:${i + offset}`
+                    : `flow_opt:${sessionId}:${i + offset}`
+                )
+                .setLabel(`${isSelected ? "✓ " : ""}${opt.label}`.slice(0, 80))
+                .setStyle(isSelected ? ButtonStyle.Success : ButtonStyle.Primary)
             );
           });
           rows.push(optRow);
         }
+        if (rows.length < 5) {
+          const ctrlRow = new ActionRowBuilder<ButtonBuilder>();
+          if (eff.subtipo === "multi_escolha") {
+            ctrlRow.addComponents(
+              new ButtonBuilder()
+                .setCustomId(`flow_mconf:${sessionId}`)
+                .setLabel(`Confirmar (${selectedSet.size})`)
+                .setStyle(ButtonStyle.Success)
+            );
+          }
+          if (eff.allowBack) {
+            ctrlRow.addComponents(
+              new ButtonBuilder()
+                .setCustomId(`flow_back:${sessionId}`)
+                .setLabel("← Voltar")
+                .setStyle(ButtonStyle.Secondary)
+            );
+          }
+          if (eff.allowSkip) {
+            ctrlRow.addComponents(
+              new ButtonBuilder()
+                .setCustomId(`flow_skip:${sessionId}`)
+                .setLabel("Pular")
+                .setStyle(ButtonStyle.Secondary)
+            );
+          }
+          if (ctrlRow.components.length > 0) rows.push(ctrlRow);
+        }
       } else if (eff.subtipo === "sim_nao" && sessionId) {
-        rows.push(
-          new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`flow_yn:${sessionId}:sim`)
-              .setLabel("Sim")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId(`flow_yn:${sessionId}:nao`)
-              .setLabel("Não")
-              .setStyle(ButtonStyle.Secondary)
-          )
+        const ynRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`flow_yn:${sessionId}:sim`)
+            .setLabel("Sim")
+            .setStyle(ButtonStyle.Success),
+          new ButtonBuilder()
+            .setCustomId(`flow_yn:${sessionId}:nao`)
+            .setLabel("Não")
+            .setStyle(ButtonStyle.Secondary)
         );
+        if (eff.allowBack) {
+          ynRow.addComponents(
+            new ButtonBuilder()
+              .setCustomId(`flow_back:${sessionId}`)
+              .setLabel("← Voltar")
+              .setStyle(ButtonStyle.Secondary)
+          );
+        }
+        if (eff.allowSkip) {
+          ynRow.addComponents(
+            new ButtonBuilder()
+              .setCustomId(`flow_skip:${sessionId}`)
+              .setLabel("Pular")
+              .setStyle(ButtonStyle.Secondary)
+          );
+        }
+        rows.push(ynRow);
       } else if (sessionId && eff.passoId && eff.chave && eff.rotulo) {
         const fields = eff.modalGroup?.length
           ? eff.modalGroup
@@ -203,7 +278,7 @@ async function renderDiscordFlowEffects(
                 chave: eff.chave,
                 rotulo: eff.rotulo,
                 subtipo: eff.subtipo || "texto",
-                obrigatorio: true,
+                obrigatorio: eff.obrigatorio ?? true,
               },
             ];
         modalSpecCache.set(`${sessionId}:${eff.passoId}`, {
@@ -214,22 +289,39 @@ async function renderDiscordFlowEffects(
           expiresAt: Date.now() + 15 * 60 * 1000,
         });
 
-        rows.push(
-          new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`flow_modal:${sessionId}:${eff.passoId}`)
-              .setLabel(
-                fields.length > 1
-                  ? `Responder formulário (${fields.length} campos)`
-                  : "Responder"
-              )
-              .setStyle(ButtonStyle.Primary),
-            new ButtonBuilder()
-              .setCustomId(`flow_cancel:${sessionId}`)
-              .setLabel("Cancelar")
-              .setStyle(ButtonStyle.Secondary)
-          )
+        const formRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`flow_modal:${sessionId}:${eff.passoId}`)
+            .setLabel(
+              fields.length > 1
+                ? `Responder formulário (${fields.length} campos)`
+                : "Responder"
+            )
+            .setStyle(ButtonStyle.Primary)
         );
+        if (eff.allowBack) {
+          formRow.addComponents(
+            new ButtonBuilder()
+              .setCustomId(`flow_back:${sessionId}`)
+              .setLabel("← Voltar")
+              .setStyle(ButtonStyle.Secondary)
+          );
+        }
+        if (eff.allowSkip) {
+          formRow.addComponents(
+            new ButtonBuilder()
+              .setCustomId(`flow_skip:${sessionId}`)
+              .setLabel("Pular")
+              .setStyle(ButtonStyle.Secondary)
+          );
+        }
+        formRow.addComponents(
+          new ButtonBuilder()
+            .setCustomId(`flow_cancel:${sessionId}`)
+            .setLabel("Cancelar")
+            .setStyle(ButtonStyle.Secondary)
+        );
+        rows.push(formRow);
       }
       continue;
     }
@@ -397,6 +489,13 @@ export async function handleDiscordFlowButton(
       .eq("external_user_id", interaction.user.id)
       .maybeSingle();
 
+    const roleIds =
+      interaction.member && "roles" in interaction.member
+        ? Array.isArray(interaction.member.roles)
+          ? interaction.member.roles
+          : [...interaction.member.roles.cache.keys()]
+        : [];
+
     const res = await callInternalFlowApi({
       action: "start",
       workspaceId: community.workspace_id,
@@ -406,6 +505,8 @@ export async function handleDiscordFlowButton(
       externalUserId: interaction.user.id,
       identityId: ident?.id ?? null,
       username: interaction.user.username,
+      channelExternalId: interaction.channelId,
+      roleIds,
     });
 
     if (!res.ok) {
@@ -440,13 +541,19 @@ export async function handleDiscordFlowButton(
     payload.consentAccepted = true;
   } else if (kind === "flow_cancel") {
     payload.cancelRequested = true;
+  } else if (kind === "flow_back") {
+    payload.backRequested = true;
+  } else if (kind === "flow_skip") {
+    payload.skipRequested = true;
+  } else if (kind === "flow_mconf") {
+    payload.multiConfirm = true;
   } else if (kind === "flow_paid") {
     payload.jaPagueiClicked = true;
   } else if (kind === "flow_btn") {
     payload.buttonIndex = Number(extra ?? 0);
   } else if (kind === "flow_yn") {
     payload.inputText = extra === "sim" ? "sim" : "nao";
-  } else if (kind === "flow_opt") {
+  } else if (kind === "flow_opt" || kind === "flow_mopt") {
     const { data: sess } = await admin
       .from("flow_sessions")
       .select("flow_id, flow_versao, passo_atual")
@@ -465,7 +572,11 @@ export async function handleDiscordFlowButton(
         })?.passos ?? [];
       const cur = passos.find((p) => p.id === sess.passo_atual);
       const chosen = cur?.opcoes?.[Number(extra ?? 0)];
-      payload.inputText = chosen?.valor ?? "";
+      if (kind === "flow_mopt") {
+        payload.multiToggleValue = chosen?.valor ?? "";
+      } else {
+        payload.inputText = chosen?.valor ?? "";
+      }
     }
   }
 
@@ -554,6 +665,13 @@ export async function tryHandleDiscordFlowSlashCommand(
 
   if (!matched) return false;
 
+  const roleIds =
+    interaction.member && "roles" in interaction.member
+      ? Array.isArray(interaction.member.roles)
+        ? interaction.member.roles
+        : [...interaction.member.roles.cache.keys()]
+      : [];
+
   await interaction.deferReply({ ephemeral: true });
   const res = await callInternalFlowApi({
     action: "match_slash",
@@ -562,6 +680,8 @@ export async function tryHandleDiscordFlowSlashCommand(
     externalUserId: interaction.user.id,
     identityId,
     username: interaction.user.username,
+    channelExternalId: interaction.channelId,
+    roleIds,
   });
 
   if (!res.ok) {

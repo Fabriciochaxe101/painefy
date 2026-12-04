@@ -3,6 +3,8 @@ import type { NormalizedInboundMessage } from "@/lib/adapters/types";
 import type { Command } from "@/lib/types/database";
 import { emitEvent } from "@/lib/events";
 
+const commandCooldowns = new Map<string, number>();
+
 export interface IngestResult {
   channelId: string;
   identityId: string;
@@ -238,20 +240,56 @@ export async function ingestInboundMessage(
         .in("platform_scope", ["all", msg.platform]);
 
       if (commands && commands.length > 0) {
-        matchedCommand =
+        const isDm =
+          msg.channelType === "private" || msg.channelType === "dm";
+        const cand =
           (commands.find((cmd) => {
-            const t = cmd.trigger.trim().toLowerCase();
-            if (t === cleanToken) return true;
-            if (
-              msg.platform === "telegram" &&
-              cleanToken.startsWith("/") &&
-              !t.startsWith("!") &&
-              `/${t.replace(/^\/+/, "")}` === cleanToken
-            ) {
-              return true;
-            }
-            return false;
+            const c = cmd as Command;
+            const aliases = Array.isArray(c.aliases) ? c.aliases : [];
+            const triggers = [c.trigger, ...aliases];
+            return triggers.some((rawTrig) => {
+              const t = String(rawTrig ?? "").trim().toLowerCase();
+              if (!t) return false;
+              if (t === cleanToken) return true;
+              if (
+                msg.platform === "telegram" &&
+                cleanToken.startsWith("/") &&
+                !t.startsWith("!") &&
+                `/${t.replace(/^\/+/, "")}` === cleanToken
+              ) {
+                return true;
+              }
+              return false;
+            });
           }) as Command | undefined) ?? null;
+
+        if (cand) {
+          let blocked = false;
+          if (cand.allow_dm === false && isDm) blocked = true;
+          if (
+            !isDm &&
+            Array.isArray(cand.allowed_channel_ids) &&
+            cand.allowed_channel_ids.length > 0 &&
+            !cand.allowed_channel_ids.includes(msg.channelExternalId) &&
+            !cand.allowed_channel_ids.includes(channel.id)
+          ) {
+            blocked = true;
+          }
+          const cdSec = Number(cand.cooldown_seconds ?? 0);
+          if (!blocked && cdSec > 0) {
+            const key = `${cand.id}:${msg.externalUserId}`;
+            const now = Date.now();
+            const until = commandCooldowns.get(key) ?? 0;
+            if (now < until) {
+              blocked = true;
+            } else {
+              commandCooldowns.set(key, now + cdSec * 1000);
+            }
+          }
+          if (!blocked) {
+            matchedCommand = cand;
+          }
+        }
       }
     }
   }

@@ -134,13 +134,19 @@ export async function deliverTelegramFlowEffects(
     }
 
     if (eff.type === "send_message") {
-      const kb =
-        eff.botoes.length > 0 && sessionId
-          ? eff.botoes.reduce((acc, b, i) => {
-              if (i > 0) acc.row();
-              return acc.text(b.label, `flb:${sessionId}:${b.index}`);
-            }, new InlineKeyboard())
-          : undefined;
+      let kb: InlineKeyboard | undefined;
+      if ((eff.botoes.length > 0 || eff.allowBack) && sessionId) {
+        kb = new InlineKeyboard();
+        const cols = Math.max(1, Math.min(3, Number(eff.colunas ?? 1)));
+        eff.botoes.forEach((b, i) => {
+          if (i > 0 && i % cols === 0) kb!.row();
+          kb!.text(b.label, `flb:${sessionId}:${b.index}`);
+        });
+        if (eff.allowBack) {
+          if (eff.botoes.length > 0) kb.row();
+          kb.text("← Voltar", `flk:${sessionId}`);
+        }
+      }
 
       if (eff.imagemUrl) {
         await withTelegramRetry(
@@ -169,16 +175,42 @@ export async function deliverTelegramFlowEffects(
 
     if (eff.type === "ask_input") {
       const errPrefix = eff.erro ? `⚠️ ${eff.erro}\n\n` : "";
-      if (eff.subtipo === "escolha" && eff.opcoes.length > 0) {
-        const kb = eff.opcoes.reduce((acc, opt, idx) => {
-          if (idx > 0) acc.row();
-          return acc.text(opt.label, `flo:${sessionId}:${idx}`);
-        }, new InlineKeyboard());
-        if (sessionId) kb.row().text("Cancelar (/cancelar)", `flx:${sessionId}`);
+      const cols = Math.max(1, Math.min(3, Number(eff.colunas ?? 1)));
+      if (
+        (eff.subtipo === "escolha" || eff.subtipo === "multi_escolha") &&
+        eff.opcoes.length > 0 &&
+        sessionId
+      ) {
+        const selectedSet = new Set(eff.selectedValues ?? []);
+        const kb = new InlineKeyboard();
+        eff.opcoes.forEach((opt, idx) => {
+          if (idx > 0 && idx % cols === 0) kb.row();
+          if (eff.subtipo === "multi_escolha") {
+            const prefix = selectedSet.has(opt.valor) ? "✓ " : "";
+            kb.text(`${prefix}${opt.label}`.slice(0, 64), `flm:${sessionId}:${idx}`);
+          } else {
+            kb.text(opt.label.slice(0, 64), `flo:${sessionId}:${idx}`);
+          }
+        });
+        if (eff.subtipo === "multi_escolha") {
+          kb.row().text(
+            `Confirmar (${selectedSet.size})`,
+            `flmd:${sessionId}`
+          );
+        }
+        kb.row();
+        if (eff.allowBack) kb.text("← Voltar", `flk:${sessionId}`);
+        if (eff.allowSkip) kb.text("Pular", `fls:${sessionId}`);
+        kb.text("Cancelar", `flx:${sessionId}`);
+
+        const hint =
+          eff.subtipo === "multi_escolha"
+            ? "\n\n(Toque nas opções para marcar/desmarcar e depois clique em Confirmar)"
+            : "";
 
         await withTelegramRetry(
           () =>
-            bot.api.sendMessage(telegramUserId, `${errPrefix}${eff.rotulo}`, {
+            bot.api.sendMessage(telegramUserId, `${errPrefix}${eff.rotulo}${hint}`, {
               reply_markup: kb,
             }),
           { rateLimitKey: telegramUserId, isGroup: false }
@@ -187,8 +219,10 @@ export async function deliverTelegramFlowEffects(
         const kb = new InlineKeyboard()
           .text("Sim", `fla:${sessionId}:sim`)
           .text("Não", `fla:${sessionId}:nao`)
-          .row()
-          .text("Cancelar", `flx:${sessionId}`);
+          .row();
+        if (eff.allowBack) kb.text("← Voltar", `flk:${sessionId}`);
+        if (eff.allowSkip) kb.text("Pular", `fls:${sessionId}`);
+        kb.text("Cancelar", `flx:${sessionId}`);
         await withTelegramRetry(
           () =>
             bot.api.sendMessage(telegramUserId, `${errPrefix}${eff.rotulo}`, {
@@ -197,11 +231,23 @@ export async function deliverTelegramFlowEffects(
           { rateLimitKey: telegramUserId, isGroup: false }
         );
       } else {
+        const kb = sessionId ? new InlineKeyboard() : undefined;
+        if (kb && sessionId) {
+          if (eff.allowBack) kb.text("← Voltar", `flk:${sessionId}`);
+          if (eff.allowSkip) kb.text("Pular", `fls:${sessionId}`);
+          kb.text("Cancelar", `flx:${sessionId}`);
+        }
+        const defaultNote = eff.valorPadrao
+          ? `\n(Opcional — padrão: ${eff.valorPadrao})`
+          : eff.allowSkip
+            ? "\n(Opcional — você pode pular)"
+            : "";
         await withTelegramRetry(
           () =>
             bot.api.sendMessage(
               telegramUserId,
-              `${errPrefix}${eff.rotulo}\n\n(Envie /cancelar caso queira encerrar)`
+              `${errPrefix}${eff.rotulo}${defaultNote}\n\n(Comandos: /voltar, /reiniciar, /cancelar)`,
+              ...(kb ? [{ reply_markup: kb }] : [])
             ),
           { rateLimitKey: telegramUserId, isGroup: false }
         );
@@ -499,7 +545,11 @@ export async function handleTelegramFlowCallback(
     !data.startsWith("flb:") &&
     !data.startsWith("flo:") &&
     !data.startsWith("fla:") &&
-    !data.startsWith("flp:")
+    !data.startsWith("flp:") &&
+    !data.startsWith("flk:") &&
+    !data.startsWith("fls:") &&
+    !data.startsWith("flm:") &&
+    !data.startsWith("flmd:")
   ) {
     return false;
   }
@@ -534,13 +584,19 @@ export async function handleTelegramFlowCallback(
     advInput.consentAccepted = true;
   } else if (prefix === "flx") {
     advInput.cancelRequested = true;
+  } else if (prefix === "flk") {
+    advInput.backRequested = true;
+  } else if (prefix === "fls") {
+    advInput.skipRequested = true;
+  } else if (prefix === "flmd") {
+    advInput.multiConfirm = true;
   } else if (prefix === "flp") {
     advInput.jaPagueiClicked = true;
   } else if (prefix === "flb") {
     advInput.buttonIndex = Number(extra ?? 0);
   } else if (prefix === "fla") {
     advInput.inputText = extra === "sim" ? "sim" : "nao";
-  } else if (prefix === "flo") {
+  } else if (prefix === "flo" || prefix === "flm") {
     // Mapeia índice da opção escolhida a partir da definição da versão (ou fallback na tabela flows)
     const { data: versionRow } = await admin
       .from("flow_versions")
@@ -566,10 +622,17 @@ export async function handleTelegramFlowCallback(
     }
     const cur = passos.find((p) => p.id === row.passo_atual);
     const chosenOpt = cur?.opcoes?.[Number(extra ?? 0)];
-    advInput = {
-      ...advInput,
-      inputText: chosenOpt?.valor ?? "",
-    };
+    if (prefix === "flm") {
+      advInput = {
+        ...advInput,
+        multiToggleValue: chosenOpt?.valor ?? "",
+      };
+    } else {
+      advInput = {
+        ...advInput,
+        inputText: chosenOpt?.valor ?? "",
+      };
+    }
   }
 
   const adv = await advanceFlowSession(admin, advInput);

@@ -16,6 +16,8 @@ const internalFlowRequestSchema = z.discriminatedUnion("action", [
     externalUserId: z.string().trim().min(1),
     identityId: z.string().uuid().nullable().optional(),
     username: z.string().nullable().optional(),
+    channelExternalId: z.string().nullable().optional(),
+    roleIds: z.array(z.string()).optional(),
   }),
   z.object({
     action: z.literal("advance"),
@@ -25,6 +27,11 @@ const internalFlowRequestSchema = z.discriminatedUnion("action", [
     buttonIndex: z.number().int().min(0).max(20).optional(),
     consentAccepted: z.boolean().optional(),
     cancelRequested: z.boolean().optional(),
+    backRequested: z.boolean().optional(),
+    skipRequested: z.boolean().optional(),
+    restartRequested: z.boolean().optional(),
+    multiToggleValue: z.string().optional(),
+    multiConfirm: z.boolean().optional(),
     jaPagueiClicked: z.boolean().optional(),
     username: z.string().nullable().optional(),
   }),
@@ -35,6 +42,8 @@ const internalFlowRequestSchema = z.discriminatedUnion("action", [
     externalUserId: z.string().trim().min(1),
     identityId: z.string().uuid().nullable().optional(),
     username: z.string().nullable().optional(),
+    channelExternalId: z.string().nullable().optional(),
+    roleIds: z.array(z.string()).optional(),
   }),
 ]);
 
@@ -71,6 +80,8 @@ export async function POST(request: Request) {
         externalUserId: reqData.externalUserId,
         identityId: reqData.identityId,
         username: reqData.username,
+        channelExternalId: reqData.channelExternalId,
+        roleIds: reqData.roleIds,
       });
       return NextResponse.json(res);
     }
@@ -83,6 +94,11 @@ export async function POST(request: Request) {
         buttonIndex: reqData.buttonIndex,
         consentAccepted: reqData.consentAccepted,
         cancelRequested: reqData.cancelRequested,
+        backRequested: reqData.backRequested,
+        skipRequested: reqData.skipRequested,
+        restartRequested: reqData.restartRequested,
+        multiToggleValue: reqData.multiToggleValue,
+        multiConfirm: reqData.multiConfirm,
         jaPagueiClicked: reqData.jaPagueiClicked,
         username: reqData.username,
       });
@@ -137,6 +153,8 @@ export async function POST(request: Request) {
       externalUserId: reqData.externalUserId,
       identityId: reqData.identityId,
       username: reqData.username,
+      channelExternalId: reqData.channelExternalId,
+      roleIds: reqData.roleIds,
     });
     return NextResponse.json(res);
   } catch (err) {

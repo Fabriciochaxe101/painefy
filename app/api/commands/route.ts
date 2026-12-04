@@ -7,6 +7,10 @@ import {
 } from "@/lib/workspaces/server";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
 import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
+import {
+  commandComponentsConfigSchema,
+  commandEmbedConfigSchema,
+} from "@/lib/commands/schema";
 
 const createCommandSchema = z.object({
   communityId: z.string().uuid("Selecione uma comunidade válida."),
@@ -23,6 +27,15 @@ const createCommandSchema = z.object({
     .max(2000, "A resposta pode ter no máximo 2000 caracteres."),
   platformScope: z.enum(["all", "discord", "telegram"]).default("all"),
   enabled: z.boolean().default(true),
+  description: z.string().trim().max(100).nullable().optional(),
+  ephemeral: z.boolean().optional(),
+  allowDm: z.boolean().optional(),
+  cooldownSeconds: z.number().int().min(0).max(86400).optional(),
+  aliases: z.array(z.string().trim().min(2).max(32)).max(15).optional(),
+  allowedRoleIds: z.array(z.string().trim().max(64)).max(30).optional(),
+  allowedChannelIds: z.array(z.string().trim().max(64)).max(50).optional(),
+  embedConfig: commandEmbedConfigSchema.nullable().optional(),
+  componentsConfig: commandComponentsConfigSchema.nullable().optional(),
 });
 
 export async function GET() {
@@ -125,19 +138,49 @@ export async function POST(request: Request) {
     normalizedTrigger = `/${normalizedTrigger}`;
   }
 
+  const insertPayload: Record<string, unknown> = {
+    community_id: community.id,
+    trigger: normalizedTrigger,
+    response_text: parsed.data.responseText,
+    platform_scope: parsed.data.platformScope,
+    enabled: parsed.data.enabled,
+  };
+  if (parsed.data.description) insertPayload.description = parsed.data.description;
+  if (parsed.data.ephemeral) insertPayload.ephemeral = true;
+  if (parsed.data.allowDm === false) insertPayload.allow_dm = false;
+  if (parsed.data.cooldownSeconds && parsed.data.cooldownSeconds > 0) {
+    insertPayload.cooldown_seconds = parsed.data.cooldownSeconds;
+  }
+  if (parsed.data.aliases?.length) {
+    insertPayload.aliases = parsed.data.aliases.map((a) => a.toLowerCase());
+  }
+  if (parsed.data.allowedRoleIds?.length) {
+    insertPayload.allowed_role_ids = parsed.data.allowedRoleIds;
+  }
+  if (parsed.data.allowedChannelIds?.length) {
+    insertPayload.allowed_channel_ids = parsed.data.allowedChannelIds;
+  }
+  if (parsed.data.embedConfig) insertPayload.embed_config = parsed.data.embedConfig;
+  if (parsed.data.componentsConfig) {
+    insertPayload.components_config = parsed.data.componentsConfig;
+  }
+
   const { data: command, error } = await admin
     .from("commands")
-    .insert({
-      community_id: community.id,
-      trigger: normalizedTrigger,
-      response_text: parsed.data.responseText,
-      platform_scope: parsed.data.platformScope,
-      enabled: parsed.data.enabled,
-    })
+    .insert(insertPayload)
     .select("*")
     .single();
 
   if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      return NextResponse.json(
+        {
+          error:
+            "Aplique a migration 0037_rich_commands.sql no Supabase para salvar recursos avançados (embeds, botões, ephemeral, aliases ou cooldown).",
+        },
+        { status: 400 }
+      );
+    }
     const duplicate = error.code === "23505";
     return NextResponse.json(
       {

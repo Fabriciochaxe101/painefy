@@ -39,7 +39,7 @@ export async function syncDiscordGuildSlashCommandsRest(
   const [{ data: commands }, { data: flows }] = await Promise.all([
     admin
       .from("commands")
-      .select("trigger, response_text")
+      .select("*")
       .eq("community_id", communityId)
       .eq("enabled", true)
       .in("platform_scope", ["all", "discord"])
@@ -75,9 +75,13 @@ export async function syncDiscordGuildSlashCommandsRest(
       continue;
     }
     if (!cmdMap.has(name)) {
+      const customDesc =
+        typeof (row as { description?: unknown }).description === "string"
+          ? (row as { description: string }).description.trim()
+          : "";
       cmdMap.set(name, {
         name,
-        description: `Comando automático ${raw}`.slice(0, 100),
+        description: (customDesc || `Comando automático ${raw}`).slice(0, 100),
       });
     }
   }

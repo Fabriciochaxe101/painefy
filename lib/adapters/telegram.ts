@@ -269,7 +269,7 @@ export async function syncTelegramBotCommands(
   const [{ data: rows }, flowsRes] = await Promise.all([
     admin
       .from("commands")
-      .select("trigger, response_text")
+      .select("*")
       .eq("community_id", communityId)
       .eq("enabled", true)
       .in("platform_scope", ["all", "telegram"])
@@ -304,7 +304,11 @@ export async function syncTelegramBotCommands(
     if (seen.has(cleaned)) continue;
     seen.add(cleaned);
 
-    const desc = row.response_text
+    const customDesc =
+      typeof (row as { description?: unknown }).description === "string"
+        ? (row as { description: string }).description
+        : "";
+    const desc = (customDesc.trim() || row.response_text)
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 256);

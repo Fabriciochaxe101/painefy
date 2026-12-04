@@ -168,7 +168,11 @@ export async function POST(
         status: (runRes.run as { status?: string }).status ?? "pendente",
       };
     } else if (action.tool_name === "activate_flow") {
-      const params = (action.params ?? {}) as { flow_id?: string };
+      const params = (action.params ?? {}) as {
+        flow_id?: string;
+        restore_version?: boolean;
+        target_versao?: number;
+      };
       if (!params.flow_id) {
         throw new Error("Parâmetro flow_id ausente na ação pendente.");
       }
@@ -204,13 +208,44 @@ export async function POST(
         }
       }
 
+      let sourceDef: {
+        nome?: string;
+        descricao?: string;
+        gatilho?: unknown;
+        passos?: unknown;
+        config?: unknown;
+      } = {
+        nome: flow.nome,
+        descricao: flow.descricao,
+        gatilho: flow.gatilho,
+        passos: flow.passos,
+        config: flow.config,
+      };
+      let nextVersao = Number(flow.versao ?? 1);
+
+      if (params.restore_version && params.target_versao) {
+        const { data: verRow } = await admin
+          .from("flow_versions")
+          .select("definicao, versao")
+          .eq("flow_id", flow.id)
+          .eq("versao", params.target_versao)
+          .maybeSingle();
+        if (!verRow?.definicao) {
+          throw new Error(
+            `Versão v${params.target_versao} não encontrada para restauração.`
+          );
+        }
+        sourceDef = verRow.definicao as typeof sourceDef;
+        nextVersao = Math.max(Number(flow.versao ?? 1) + 1, params.target_versao);
+      }
+
       const validation = validateFlowDefinition(
         {
-          nome: flow.nome,
-          descricao: flow.descricao,
-          gatilho: flow.gatilho,
-          passos: flow.passos,
-          config: flow.config,
+          nome: sourceDef.nome ?? flow.nome,
+          descricao: sourceDef.descricao ?? flow.descricao,
+          gatilho: sourceDef.gatilho ?? flow.gatilho,
+          passos: sourceDef.passos,
+          config: sourceDef.config,
         },
         {
           allowedDomains:
@@ -226,7 +261,7 @@ export async function POST(
         throw err;
       }
 
-      const versao = Number(flow.versao ?? 1);
+      const versao = nextVersao;
       const publishedDef = {
         nome: validation.definition.nome ?? flow.nome,
         descricao: validation.definition.descricao,
@@ -251,6 +286,11 @@ export async function POST(
       await admin
         .from("flows")
         .update({
+          nome: publishedDef.nome,
+          descricao: publishedDef.descricao,
+          gatilho: publishedDef.gatilho,
+          passos: publishedDef.passos,
+          config: publishedDef.config,
           status: "ativo",
           versao,
           updated_at: new Date().toISOString(),

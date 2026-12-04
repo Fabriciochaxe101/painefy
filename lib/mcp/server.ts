@@ -17,8 +17,15 @@ import {
   FLOW_LIMITS,
   PERGUNTAR_SUBTYPES,
   getFlowDefinitionJsonSchema,
+  simulateFlowExecution,
   validateFlowDefinition,
 } from "@/lib/flows/schema";
+import {
+  commandComponentsConfigSchema,
+  commandEmbedConfigSchema,
+  getCommandJsonSchema,
+  normalizeRichCommandInput,
+} from "@/lib/commands/schema";
 import { recordAuditLog } from "@/lib/audit";
 import { ROUTES } from "@/lib/routes";
 import { executeSensitiveAction } from "./executor";
@@ -467,7 +474,8 @@ export function createCommunityMcpServer(
         "Servidor MCP oficial do Painefy para gestão de comunidades Discord e Telegram.",
         "Sempre consulte get_platform_requirements ou o campo diagnostics de inspect_server_structure ao explicar limitações do bot ao usuário.",
         "Significado de bot_status='connecting': indica o estado do worker Gateway em tempo real; chamadas REST (Inbox, inspect_server_structure e propose_blueprint) continuam operando normalmente se as permissões no Discord/Telegram estiverem corretas.",
-        "Comandos no Discord e Telegram: upsert_command aceita tanto gatilhos de texto (!comando) quanto comandos nativos com barra (/comando). Ao salvar com '/' (ou sem prefixo no Telegram), o Painefy sincroniza automaticamente os comandos nativos via setMyCommands no Telegram e Slash Commands na guild do Discord, retornando confirmação em native_slash_sync (use sync_commands para ressincronizar manualmente).",
+        "Comandos no Discord e Telegram: upsert_command aceita tanto gatilhos de texto (!comando) quanto comandos nativos com barra (/comando), além de embed_config, components_config (botões em grade), ephemeral, cooldown_seconds, aliases e restrições por canal/cargo (consulte get_command_schema). Ao salvar com '/' (ou sem prefixo no Telegram), o Painefy sincroniza automaticamente os comandos nativos via setMyCommands no Telegram e Slash Commands na guild do Discord, retornando confirmação em native_slash_sync (use sync_commands para ressincronizar manualmente).",
+        "Fluxos de Conversa: use get_flow_schema para ver todas as 8 etapas completas (incluindo condicao, multi_escolha, url, colunas e interpolação {{var}}), simulate_flow para testar caminhos sem efeitos reais, propose_flow para criar rascunho + aprovação humana, get_flow_diagnostics para métricas agregadas sem PII, e manage_flow para pausar, editar rascunho ou propor ativação/restauração de versão.",
         "Permissões Discord comuns faltantes ao criar canais/servidor: 'Gerenciar canais' (MANAGE_CHANNELS, bit 16), 'Gerenciar servidor' (MANAGE_GUILD, bit 32), 'Inserir links' (EMBED_LINKS, bit 16384) e hierarquia de cargo (cargo do bot acima dos cargos gerenciados).",
         "Segurança: propose_blueprint e propose_flow sempre criam aprovação humana em /painel/aprovacoes e nunca alteram o servidor diretamente.",
       ].join(" "),
@@ -838,7 +846,7 @@ export function createCommunityMcpServer(
       withAudit("list_commands", "commands:write", args, async () => {
         let q = admin
           .from("commands")
-          .select("id, community_id, trigger, response_text, platform_scope, enabled, uses_count, communities!inner(workspace_id)")
+          .select("*, communities!inner(workspace_id)")
           .eq("communities.workspace_id", ctx.workspaceId);
         if (args.community_id) {
           q = q.eq("community_id", args.community_id);
@@ -861,7 +869,7 @@ export function createCommunityMcpServer(
     "upsert_command",
     {
       description:
-        "Cria ou atualiza um comando automático (!gatilho em texto ou /comando nativo) no Discord ou Telegram. Comandos '/' (ou sem prefixo no Telegram) são registrados imediatamente nos comandos nativos da plataforma e confirmados na resposta.",
+        "Cria ou atualiza um comando automático (!gatilho em texto ou /comando nativo) no Discord ou Telegram com suporte a descrição no menu '/', resposta ephemeral, embed rico, botões interativos, cooldown, aliases e restrição por canal/cargo.",
       inputSchema: {
         id: z.string().uuid().optional(),
         community_id: z.string().uuid(),
@@ -874,6 +882,15 @@ export function createCommunityMcpServer(
         response_text: z.string().trim().min(1).max(1900),
         platform_scope: z.enum(["all", "discord", "telegram"]).default("all"),
         enabled: z.boolean().default(true),
+        description: z.string().trim().max(100).optional(),
+        ephemeral: z.boolean().optional(),
+        allow_dm: z.boolean().optional(),
+        cooldown_seconds: z.number().int().min(0).max(86400).optional(),
+        aliases: z.array(z.string().trim().min(2).max(32)).max(15).optional(),
+        allowed_role_ids: z.array(z.string().trim().max(64)).max(30).optional(),
+        allowed_channel_ids: z.array(z.string().trim().max(64)).max(50).optional(),
+        embed_config: commandEmbedConfigSchema.nullable().optional(),
+        components_config: commandComponentsConfigSchema.nullable().optional(),
       },
     },
     async (args) =>
@@ -896,35 +913,77 @@ export function createCommunityMcpServer(
           normalizedTrigger = `/${normalizedTrigger}`;
         }
 
+        const rich = normalizeRichCommandInput({
+          description: args.description,
+          ephemeral: args.ephemeral,
+          allow_dm: args.allow_dm,
+          cooldown_seconds: args.cooldown_seconds,
+          aliases: args.aliases,
+          allowed_role_ids: args.allowed_role_ids,
+          allowed_channel_ids: args.allowed_channel_ids,
+          embed_config: args.embed_config,
+          components_config: args.components_config,
+        });
+
+        const basePayload: Record<string, unknown> = {
+          trigger: normalizedTrigger,
+          response_text: args.response_text,
+          platform_scope: args.platform_scope,
+          enabled: args.enabled,
+        };
+        if (args.description !== undefined) basePayload.description = rich.description;
+        if (args.ephemeral !== undefined) basePayload.ephemeral = rich.ephemeral;
+        if (args.allow_dm !== undefined) basePayload.allow_dm = rich.allow_dm;
+        if (args.cooldown_seconds !== undefined) {
+          basePayload.cooldown_seconds = rich.cooldown_seconds;
+        }
+        if (args.aliases !== undefined) basePayload.aliases = rich.aliases;
+        if (args.allowed_role_ids !== undefined) {
+          basePayload.allowed_role_ids = rich.allowed_role_ids;
+        }
+        if (args.allowed_channel_ids !== undefined) {
+          basePayload.allowed_channel_ids = rich.allowed_channel_ids;
+        }
+        if (args.embed_config !== undefined) basePayload.embed_config = rich.embed_config;
+        if (args.components_config !== undefined) {
+          basePayload.components_config = rich.components_config;
+        }
+
         let commandRow: Record<string, unknown>;
         if (args.id) {
           const { data: updated, error } = await admin
             .from("commands")
-            .update({
-              trigger: normalizedTrigger,
-              response_text: args.response_text,
-              platform_scope: args.platform_scope,
-              enabled: args.enabled,
-            })
+            .update(basePayload)
             .eq("id", args.id)
             .eq("community_id", args.community_id)
             .select("*")
             .single();
-          if (error || !updated) throw new Error(error?.message ?? "Erro ao atualizar comando.");
+          if (error || !updated) {
+            if (error?.code === "42703" || error?.code === "PGRST204") {
+              throw new Error(
+                "Aplique a migration 0037_rich_commands.sql no Supabase para salvar recursos avançados de comando (embed_config, components_config, ephemeral, aliases, cooldown)."
+              );
+            }
+            throw new Error(error?.message ?? "Erro ao atualizar comando.");
+          }
           commandRow = updated as Record<string, unknown>;
         } else {
           const { data: created, error } = await admin
             .from("commands")
             .insert({
               community_id: args.community_id,
-              trigger: normalizedTrigger,
-              response_text: args.response_text,
-              platform_scope: args.platform_scope,
-              enabled: args.enabled,
+              ...basePayload,
             })
             .select("*")
             .single();
-          if (error || !created) throw new Error(error?.message ?? "Erro ao criar comando.");
+          if (error || !created) {
+            if (error?.code === "42703" || error?.code === "PGRST204") {
+              throw new Error(
+                "Aplique a migration 0037_rich_commands.sql no Supabase para salvar recursos avançados de comando (embed_config, components_config, ephemeral, aliases, cooldown)."
+              );
+            }
+            throw new Error(error?.message ?? "Erro ao criar comando.");
+          }
           commandRow = created as Record<string, unknown>;
         }
 
@@ -1333,7 +1392,7 @@ export function createCommunityMcpServer(
     "get_flow_schema",
     {
       description:
-        "Retorna o JSON Schema oficial para Fluxos de Conversa (etapas, ações permitidas, subtipos de pergunta e limites de segurança).",
+        "Retorna o JSON Schema completo para Fluxos de Conversa (todas as 8 etapas incluindo condicao, perguntar, mensagem, requisicao_http, acoes e fim; interpolação {{var}}; navegação /voltar /pular /reiniciar; escopo por plataforma/canal/cargo e exemplos).",
       inputSchema: {},
     },
     async () =>
@@ -1342,6 +1401,17 @@ export function createCommunityMcpServer(
         allowed_actions: ALLOWED_FLOW_STEP_ACTIONS,
         question_subtypes: PERGUNTAR_SUBTYPES,
         limits: FLOW_LIMITS,
+        navigation: {
+          commands: ["/voltar", "/pular", "/reiniciar", "/cancelar"],
+          config_flags: [
+            "permitir_voltar",
+            "permitir_reiniciar",
+            "permitir_multiplas_sessoes",
+            "plataformas",
+            "canais_permitidos",
+            "cargos_permitidos",
+          ],
+        },
         safety_notes: [
           "Nunca inclua campos para número de cartão, CVV ou validade.",
           "Fluxos propostos sempre são salvos como rascunho e exigem aprovação humana antes de ficarem ativos.",
@@ -1562,6 +1632,286 @@ export function createCommunityMcpServer(
         }
 
         throw new Error(`Plataforma não suportada: ${comm.platform}`);
+      })
+  );
+
+  // 25. get_command_schema
+  server.registerTool(
+    "get_command_schema",
+    {
+      description:
+        "Retorna o JSON Schema completo dos comandos ricos (Slash description, ephemeral, embeds, botões em grade, aliases, cooldown e restrição por canal/cargo).",
+      inputSchema: {},
+    },
+    async () =>
+      withAudit("get_command_schema", "messages:read", {}, async () => ({
+        schema: getCommandJsonSchema(),
+        button_styles: ["primary", "secondary", "success", "danger", "link"],
+      }))
+  );
+
+  // 26. simulate_flow
+  server.registerTool(
+    "simulate_flow",
+    {
+      description:
+        "Simula um Fluxo de Conversa (dry-run sem gravar sessões reais nem enviar mensagens), validando ramificações condicao, perguntas, URLs, seleção múltipla e interpolação {{var}}.",
+      inputSchema: {
+        flow: z.record(z.unknown()),
+        sample_answers: z
+          .record(z.union([z.string(), z.number(), z.boolean()]))
+          .optional()
+          .default({}),
+      },
+    },
+    async (args) =>
+      withAudit("simulate_flow", "messages:read", args, async () => {
+        const sim = simulateFlowExecution(args.flow, args.sample_answers);
+        return {
+          ...sim,
+          summary: sim.valid
+            ? `Simulação OK (${sim.path.length} passo(s), finalizado=${sim.finished}).`
+            : `Simulação com ${sim.errors.length} erro(s).`,
+        };
+      })
+  );
+
+  // 27. get_flow_diagnostics
+  server.registerTool(
+    "get_flow_diagnostics",
+    {
+      description:
+        "Retorna diagnóstico e métricas agregadas de execução de um fluxo (sessões por estado, erros por etapa e versões publicadas), estritamente sem expor nenhum dado pessoal (PII) dos usuários.",
+      inputSchema: {
+        flow_id: z.string().uuid(),
+        days: z.number().int().min(1).max(90).optional().default(30),
+      },
+    },
+    async (args) =>
+      withAudit("get_flow_diagnostics", "stats:read", args, async () => {
+        const { data: flow } = await admin
+          .from("flows")
+          .select("id, community_id, nome, status, gatilho, versao, updated_at")
+          .eq("id", args.flow_id)
+          .eq("workspace_id", ctx.workspaceId)
+          .maybeSingle();
+
+        if (!flow) throw new Error("Fluxo não encontrado neste workspace.");
+
+        const sinceIso = new Date(
+          Date.now() - args.days * 24 * 3600 * 1000
+        ).toISOString();
+
+        const [{ data: sessions }, { data: versions }] = await Promise.all([
+          admin
+            .from("flow_sessions")
+            .select("id, estado, passo_atual, plataforma, flow_versao")
+            .eq("flow_id", flow.id)
+            .eq("workspace_id", ctx.workspaceId)
+            .gte("criado_em", sinceIso)
+            .limit(500),
+          admin
+            .from("flow_versions")
+            .select("versao, publicado_em")
+            .eq("flow_id", flow.id)
+            .order("versao", { ascending: false })
+            .limit(10),
+        ]);
+
+        const statusCounts: Record<string, number> = {};
+        const stepDropoffs: Record<string, number> = {};
+        const sessionIds: string[] = [];
+
+        for (const s of sessions ?? []) {
+          statusCounts[s.estado] = (statusCounts[s.estado] ?? 0) + 1;
+          sessionIds.push(s.id);
+          if (s.estado !== "concluida") {
+            stepDropoffs[s.passo_atual] = (stepDropoffs[s.passo_atual] ?? 0) + 1;
+          }
+        }
+
+        const stepErrors: Record<string, number> = {};
+        if (sessionIds.length > 0) {
+          const { data: logs } = await admin
+            .from("flow_session_log")
+            .select("passo, status")
+            .eq("workspace_id", ctx.workspaceId)
+            .in("session_id", sessionIds.slice(0, 200))
+            .in("status", ["erro_validacao", "falhou", "expirado"]);
+
+          for (const l of logs ?? []) {
+            const key = `${l.passo}:${l.status}`;
+            stepErrors[key] = (stepErrors[key] ?? 0) + 1;
+          }
+        }
+
+        const total = (sessions ?? []).length;
+        const completed = statusCounts.concluida ?? 0;
+
+        return {
+          flow,
+          period_days: args.days,
+          total_sessions: total,
+          completion_rate_pct: total > 0 ? Math.round((completed / total) * 100) : 0,
+          sessions_by_status: statusCounts,
+          non_completed_last_step: stepDropoffs,
+          step_errors: stepErrors,
+          versions: versions ?? [],
+          privacy_note: "Contadores agregados sem dados pessoais (zero PII).",
+        };
+      })
+  );
+
+  // 28. manage_flow
+  server.registerTool(
+    "manage_flow",
+    {
+      description:
+        "Gerencia ciclo de vida de um fluxo existente: pausar imediatamente ('pause'), editar rascunho/configuração ('update_draft') ou enfileirar aprovação humana para ativar/restaurar versão ('activate', 'restore_version').",
+      inputSchema: {
+        flow_id: z.string().uuid(),
+        action: z.enum(["pause", "activate", "restore_version", "update_draft"]),
+        versao: z.number().int().min(1).optional(),
+        flow: z.record(z.unknown()).optional(),
+      },
+    },
+    async (args) =>
+      withAudit("manage_flow", "flows:write", args, async () => {
+        const { data: flow } = await admin
+          .from("flows")
+          .select("*")
+          .eq("id", args.flow_id)
+          .eq("workspace_id", ctx.workspaceId)
+          .maybeSingle();
+
+        if (!flow) throw new Error("Fluxo não encontrado neste workspace.");
+
+        if (args.action === "pause") {
+          await admin
+            .from("flows")
+            .update({ status: "pausado", updated_at: new Date().toISOString() })
+            .eq("id", flow.id);
+
+          await recordAuditLog(admin, {
+            workspaceId: ctx.workspaceId,
+            actorType: "system",
+            action: "flow.paused_mcp",
+            targetType: "flow",
+            targetId: flow.id,
+            metadata: { api_key_id: ctx.apiKeyId },
+          });
+
+          if (flow.community_id) {
+            await Promise.allSettled([
+              syncTelegramBotCommands(admin, flow.community_id),
+              syncDiscordGuildSlashCommandsRest(admin, flow.community_id, ctx.workspaceId),
+            ]);
+          }
+
+          return {
+            flow_id: flow.id,
+            status: "pausado",
+            summary: `Fluxo "${flow.nome}" pausado.`,
+          };
+        }
+
+        if (args.action === "update_draft") {
+          if (!args.flow) throw new Error("Informe o objeto 'flow' para atualizar.");
+          const merged = {
+            nome: (args.flow.nome as string | undefined) ?? flow.nome,
+            descricao: (args.flow.descricao as string | undefined) ?? flow.descricao,
+            gatilho: args.flow.gatilho ?? flow.gatilho,
+            config: args.flow.config ?? flow.config,
+            passos: args.flow.passos ?? flow.passos,
+          };
+          const validation = validateFlowDefinition(merged);
+          if (!validation.valid || !validation.definition) {
+            throw new Error(validation.errors[0] ?? "Definição inválida.");
+          }
+          const nextVersion = Number(flow.versao ?? 1) + 1;
+          await admin
+            .from("flows")
+            .update({
+              nome: validation.definition.nome ?? flow.nome,
+              descricao: validation.definition.descricao,
+              gatilho: validation.definition.gatilho,
+              config: validation.definition.config,
+              passos: validation.definition.passos,
+              versao: nextVersion,
+              status: "rascunho",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", flow.id);
+
+          const summary = `Publicar nova versão v${nextVersion} do fluxo "${validation.definition.nome ?? flow.nome}"`;
+          const { data: pendingAction } = await admin
+            .from("pending_actions")
+            .insert({
+              workspace_id: ctx.workspaceId,
+              api_key_id: ctx.apiKeyId,
+              tool_name: "activate_flow",
+              params: { flow_id: flow.id, versao: nextVersion },
+              summary,
+              status: "pending",
+            })
+            .select("id")
+            .single();
+
+          return {
+            status: "pending_approval",
+            flow_id: flow.id,
+            versao: nextVersion,
+            pending_action_id: pendingAction?.id ?? null,
+            approvals_queue_path: ROUTES.aprovacoes,
+            warnings: validation.warnings,
+            summary,
+          };
+        }
+
+        const targetVersion = args.versao ?? Number(flow.versao ?? 1);
+        if (args.action === "restore_version") {
+          const { data: verRow } = await admin
+            .from("flow_versions")
+            .select("definicao, versao")
+            .eq("flow_id", flow.id)
+            .eq("versao", targetVersion)
+            .maybeSingle();
+          if (!verRow) {
+            throw new Error(`Versão ${targetVersion} não encontrada no histórico deste fluxo.`);
+          }
+        }
+
+        const summary =
+          args.action === "restore_version"
+            ? `Restaurar e ativar versão v${targetVersion} do fluxo "${flow.nome}"`
+            : `Ativar fluxo "${flow.nome}" (v${targetVersion})`;
+        const { data: pendingAction } = await admin
+          .from("pending_actions")
+          .insert({
+            workspace_id: ctx.workspaceId,
+            api_key_id: ctx.apiKeyId,
+            tool_name: "activate_flow",
+            params: {
+              flow_id: flow.id,
+              versao: targetVersion,
+              ...(args.action === "restore_version"
+                ? { restore_version: true, target_versao: targetVersion }
+                : {}),
+            },
+            summary,
+            status: "pending",
+          })
+          .select("id")
+          .single();
+
+        return {
+          status: "pending_approval",
+          flow_id: flow.id,
+          versao: targetVersion,
+          pending_action_id: pendingAction?.id ?? null,
+          approvals_queue_path: ROUTES.aprovacoes,
+          summary,
+        };
       })
   );
 

@@ -167,6 +167,15 @@ export interface Command {
   enabled: boolean;
   uses_count: number;
   created_at: string;
+  description?: string | null;
+  ephemeral?: boolean;
+  embed_config?: Record<string, unknown> | null;
+  components_config?: Record<string, unknown> | null;
+  cooldown_seconds?: number;
+  allowed_role_ids?: string[];
+  allowed_channel_ids?: string[];
+  aliases?: string[];
+  allow_dm?: boolean;
 }
 
 export type BotConnectionState =

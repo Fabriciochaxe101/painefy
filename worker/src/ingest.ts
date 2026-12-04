@@ -8,7 +8,12 @@ import {
 } from "discord.js";
 import { analyzeDiscordMessageWithAi } from "./ai.js";
 import { createDiscordTicketForUser } from "./automations.js";
-import { getEnabledDiscordCommands, matchCommandTrigger } from "./commands.js";
+import {
+  buildDiscordCommandReplyPayload,
+  checkDiscordCommandAccess,
+  getEnabledDiscordCommands,
+  matchCommandTrigger,
+} from "./commands.js";
 import { formatDiscordError } from "./errors.js";
 import { emitEvent } from "./events.js";
 import { maybeHandleDiscordKeywordFlow } from "./flows.js";
@@ -288,9 +293,23 @@ export async function handleDiscordMessageCreate(
     return;
   }
 
+  const memberRoles = message.member
+    ? [...message.member.roles.cache.keys()]
+    : [];
+  const access = checkDiscordCommandAccess(matched, {
+    userId: message.author.id,
+    channelId: message.channelId,
+    roleIds: memberRoles,
+    isDm: !message.guildId,
+  });
+  if (!access.ok) {
+    return;
+  }
+
   try {
+    const replyPayload = buildDiscordCommandReplyPayload(matched);
     const sent = await queue.enqueue(community.id, () =>
-      message.reply(matched.response_text)
+      message.reply(replyPayload)
     );
 
     const { error: rpcError } = await admin.rpc("increment_command_uses", {

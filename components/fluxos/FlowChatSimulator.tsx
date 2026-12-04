@@ -77,6 +77,17 @@ function validateAnswer(
       }
       return { ok: false, error: "Responda Sim ou Não." };
     }
+    case "url": {
+      try {
+        const u = new URL(trimmed);
+        if (u.protocol !== "https:" && u.protocol !== "http:") {
+          return { ok: false, error: "Informe uma URL https:// ou http:// válida." };
+        }
+        return { ok: true, value: u.toString() };
+      } catch {
+        return { ok: false, error: "Informe uma URL https:// ou http:// válida." };
+      }
+    }
     default:
       return { ok: true, value: trimmed };
   }
@@ -159,7 +170,7 @@ export function FlowChatSimulator({
 
         if (step.tipo === "perguntar") {
           const btns =
-            step.subtipo === "escolha"
+            step.subtipo === "escolha" || step.subtipo === "multi_escolha"
               ? (step.opcoes ?? []).map((o) => ({
                   label: o.label,
                   action: `answer:${o.valor}`,

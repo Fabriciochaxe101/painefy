@@ -397,7 +397,7 @@ export function DevelopersClient() {
               <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">
                 /api/mcp
               </code>{" "}
-              disponibiliza 24 ferramentas de leitura, diagnóstico de permissões, comandos (<code>!</code> e <code>/</code> nativos), resumo, moderação protegida, Fluxos e Montador de Servidor (planos propostos via MCP sempre passam por aprovação humana antes de aplicar).
+              disponibiliza 28 ferramentas de leitura, diagnóstico de permissões, comandos (<code>!</code> e <code>/</code> nativos ricos), resumo, moderação protegida, Fluxos (com simulação e diagnóstico) e Montador de Servidor (planos e fluxos propostos via MCP passam por aprovação humana antes de aplicar).
             </p>
             <p className="mt-1.5 text-xs text-text-secondary">
               Para editar categorias/canais ou configurações do servidor via MCP no Discord, o bot precisa das permissões{" "}

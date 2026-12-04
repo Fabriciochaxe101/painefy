@@ -32,10 +32,16 @@ import {
   looksLikePaymentCardNumber,
   sanitizeExternalFlowResponseWithValidator,
   signFlowPayload,
+  simulateFlowExecution,
   validateAnswerForQuestion,
   validateFlowDefinition,
   verifyPainefySignature,
 } from "../lib/flows/pure.ts";
+import {
+  formatRichCommandAsTelegramHtml,
+  getCommandJsonSchema,
+  normalizeRichCommandInput,
+} from "../lib/commands/schema.ts";
 import { hasPermission } from "../lib/permissions.ts";
 import { PLANS } from "../lib/plans.ts";
 import { API_KEY_SCOPES } from "../lib/events/constants.ts";
@@ -235,6 +241,7 @@ test("Fluxos: validação de respostas, Luhn cartão, condições e interpolaç�
     rotulo: "WhatsApp com DDD",
     subtipo: "telefone_br" as const,
     obrigatorio: true,
+    colunas: 1,
     opcoes: [],
     max_tentativas: 3,
   };
@@ -255,6 +262,7 @@ test("Fluxos: validação de respostas, Luhn cartão, condições e interpolaç�
     rotulo: "Seu e-mail",
     subtipo: "email" as const,
     obrigatorio: true,
+    colunas: 1,
     opcoes: [],
     max_tentativas: 3,
   };
@@ -476,4 +484,140 @@ test("Modelos prontos de fluxos, escopos MCP/API v1 e integridade da Landing Pag
   );
   assert.equal(tgFlowsSrc.includes("`${compactFlow}.${exp.toString(36)}`"), false);
   assert.equal(tgFlowsSrc.includes("`${compactFlow}_${exp.toString(36)}`"), true);
+});
+
+test("Fluxos V2 + Comandos Ricos: JSON Schema completo, url, multi_escolha, colunas, simulador e embed Telegram", () => {
+  // 1. JSON Schema expõe oneOf para todas as 8 etapas e exemplos
+  const flowSchema = getFlowDefinitionJsonSchema() as {
+    properties?: { passos?: { items?: { oneOf?: Array<{ title: string }> } } };
+    examples?: unknown[];
+  };
+  const stepTitles = (flowSchema.properties?.passos?.items?.oneOf ?? []).map(
+    (s) => s.title
+  );
+  assert.ok(stepTitles.includes("condicao"));
+  assert.ok(stepTitles.includes("perguntar"));
+  assert.ok(stepTitles.includes("requisicao_http"));
+  assert.ok(Array.isArray(flowSchema.examples) && flowSchema.examples.length >= 1);
+
+  // 2. Validação de URL e multi_escolha
+  const urlQ = {
+    id: "q_url",
+    tipo: "perguntar" as const,
+    chave: "link",
+    rotulo: "URL do perfil",
+    subtipo: "url" as const,
+    obrigatorio: true,
+    colunas: 1,
+    opcoes: [],
+    max_tentativas: 3,
+  };
+  assert.equal(validateAnswerForQuestion(urlQ, "nao-eh-url").ok, false);
+  assert.deepEqual(validateAnswerForQuestion(urlQ, "https://instagram.com/painefy"), {
+    ok: true,
+    value: "https://instagram.com/painefy",
+  });
+
+  const multiQ = {
+    id: "q_multi",
+    tipo: "perguntar" as const,
+    chave: "extras",
+    rotulo: "Extras desejados",
+    subtipo: "multi_escolha" as const,
+    obrigatorio: false,
+    valor_padrao: "nenhum",
+    colunas: 2,
+    opcoes: [
+      { label: "Prioridade", valor: "prio" },
+      { label: "Relatório", valor: "relatorio" },
+    ],
+    max_tentativas: 3,
+  };
+  assert.deepEqual(validateAnswerForQuestion(multiQ, "Prioridade, relatorio"), {
+    ok: true,
+    value: "prio,relatorio",
+  });
+  assert.deepEqual(validateAnswerForQuestion(multiQ, ""), {
+    ok: true,
+    value: "nenhum",
+  });
+
+  // 3. Simulador dry-run com ramificação condicional
+  const sim = simulateFlowExecution(
+    {
+      nome: "Simulador Condicional",
+      config: { permitir_voltar: true, consentimento_obrigatorio: false },
+      passos: [
+        {
+          id: "q1",
+          tipo: "perguntar",
+          chave: "servico",
+          rotulo: "Qual serviço?",
+          subtipo: "escolha",
+          colunas: 2,
+          opcoes: [
+            { label: "Views", valor: "views" },
+            { label: "Likes", valor: "likes" },
+          ],
+          next_passo: "c1",
+        },
+        {
+          id: "c1",
+          tipo: "condicao",
+          var: "servico",
+          operador: "igual",
+          valor: "views",
+          then_passo: "q2",
+          else_passo: "f1",
+        },
+        {
+          id: "q2",
+          tipo: "perguntar",
+          chave: "formato",
+          rotulo: "Qual formato?",
+          subtipo: "texto",
+          next_passo: "f1",
+        },
+        {
+          id: "f1",
+          tipo: "fim",
+          texto: "Resumo: {{servico}} / {{formato}}",
+        },
+      ],
+    },
+    { servico: "views", formato: "Reels" }
+  );
+  assert.equal(sim.valid, true);
+  assert.equal(sim.finished, true);
+  assert.deepEqual(sim.path, ["q1", "c1", "q2", "f1"]);
+  assert.equal(sim.messages.at(-1)?.text, "Resumo: views / Reels");
+
+  // 4. Comandos ricos: schema, normalização e render HTML no Telegram
+  const cmdSchema = getCommandJsonSchema() as { properties?: Record<string, unknown> };
+  assert.ok(cmdSchema.properties?.embed_config);
+  assert.ok(cmdSchema.properties?.components_config);
+
+  const normalized = normalizeRichCommandInput({
+    description: "Mostra o catálogo completo",
+    ephemeral: true,
+    cooldown_seconds: 10,
+    aliases: ["!CAT", "/catalogo_vip"],
+    embed_config: {
+      title: "Catálogo <b>Teste</b>",
+      color: "#5865F2",
+      fields: [{ name: "Plano Pro", value: "R$ 99", inline: true }],
+    },
+    components_config: {
+      colunas: 2,
+      buttons: [{ label: "Site Oficial", style: "link", url: "https://painefy.com" }],
+    },
+  });
+  assert.deepEqual(normalized.aliases, ["!cat", "/catalogo_vip"]);
+
+  const tgHtml = formatRichCommandAsTelegramHtml({
+    response_text: "Confira nossos planos:",
+    embed_config: normalized.embed_config,
+  });
+  assert.ok(tgHtml.includes("<b>Catálogo &lt;b&gt;Teste&lt;/b&gt;</b>"));
+  assert.ok(tgHtml.includes("<b>Plano Pro:</b> R$ 99"));
 });

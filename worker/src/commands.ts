@@ -1,7 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
   REST,
   Routes,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Client,
   type GuildMember,
@@ -12,12 +17,177 @@ import { tryHandleDiscordFlowSlashCommand } from "./flows.js";
 import { normalizeGuildMember, upsertDiscordIdentity } from "./members.js";
 import type { CommunityTaskQueue } from "./queue.js";
 
+export interface CommandEmbedConfig {
+  title?: string;
+  description?: string;
+  color?: string;
+  url?: string;
+  image_url?: string;
+  thumbnail_url?: string;
+  footer?: string;
+  fields?: Array<{ name: string; value: string; inline?: boolean }>;
+}
+
+export interface CommandComponentsConfig {
+  colunas?: number;
+  buttons?: Array<{
+    label: string;
+    style?: "primary" | "secondary" | "success" | "danger" | "link";
+    url?: string;
+    reply_text?: string;
+    role_id?: string;
+    emoji?: string;
+  }>;
+}
+
 export interface CachedCommand {
   id: string;
   community_id: string;
   trigger: string;
   response_text: string;
   platform_scope: "all" | "discord" | "telegram";
+  description?: string | null;
+  ephemeral?: boolean;
+  embed_config?: CommandEmbedConfig | null;
+  components_config?: CommandComponentsConfig | null;
+  cooldown_seconds?: number;
+  allowed_role_ids?: string[];
+  allowed_channel_ids?: string[];
+  aliases?: string[];
+  allow_dm?: boolean;
+}
+
+const commandCooldowns = new Map<string, number>();
+
+export function checkDiscordCommandAccess(
+  cmd: CachedCommand,
+  ctx: { userId: string; channelId?: string | null; roleIds: string[]; isDm?: boolean }
+): { ok: true } | { ok: false; reason: string } {
+  if (cmd.allow_dm === false && ctx.isDm) {
+    return { ok: false, reason: "Este comando não está habilitado em mensagens privadas." };
+  }
+  if (
+    !ctx.isDm &&
+    Array.isArray(cmd.allowed_channel_ids) &&
+    cmd.allowed_channel_ids.length > 0 &&
+    ctx.channelId &&
+    !cmd.allowed_channel_ids.includes(ctx.channelId)
+  ) {
+    return { ok: false, reason: "Este comando não pode ser usado neste canal." };
+  }
+  if (
+    Array.isArray(cmd.allowed_role_ids) &&
+    cmd.allowed_role_ids.length > 0 &&
+    !ctx.roleIds.some((r) => cmd.allowed_role_ids!.includes(r))
+  ) {
+    return { ok: false, reason: "Você não possui o cargo necessário para este comando." };
+  }
+  const cdSec = Number(cmd.cooldown_seconds ?? 0);
+  if (cdSec > 0) {
+    const key = `${cmd.id}:${ctx.userId}`;
+    const now = Date.now();
+    const until = commandCooldowns.get(key) ?? 0;
+    if (now < until) {
+      const waitSec = Math.max(1, Math.ceil((until - now) / 1000));
+      return { ok: false, reason: `Aguarde ${waitSec}s para usar este comando novamente.` };
+    }
+    commandCooldowns.set(key, now + cdSec * 1000);
+  }
+  return { ok: true };
+}
+
+function mapDiscordButtonStyle(style?: string): ButtonStyle {
+  switch (style) {
+    case "secondary":
+      return ButtonStyle.Secondary;
+    case "success":
+      return ButtonStyle.Success;
+    case "danger":
+      return ButtonStyle.Danger;
+    case "link":
+      return ButtonStyle.Link;
+    default:
+      return ButtonStyle.Primary;
+  }
+}
+
+export function buildDiscordCommandReplyPayload(cmd: CachedCommand): {
+  content?: string;
+  embeds?: EmbedBuilder[];
+  components?: ActionRowBuilder<ButtonBuilder>[];
+} {
+  const payload: {
+    content?: string;
+    embeds?: EmbedBuilder[];
+    components?: ActionRowBuilder<ButtonBuilder>[];
+  } = {};
+
+  if (cmd.response_text?.trim()) {
+    payload.content = cmd.response_text.slice(0, 2000);
+  }
+
+  if (cmd.embed_config) {
+    const e = cmd.embed_config;
+    const eb = new EmbedBuilder();
+    if (e.title) eb.setTitle(e.title.slice(0, 256));
+    if (e.description) eb.setDescription(e.description.slice(0, 4000));
+    if (e.color && /^#[0-9a-fA-F]{6}$/.test(e.color)) {
+      eb.setColor(Number.parseInt(e.color.slice(1), 16));
+    }
+    if (e.url) eb.setURL(e.url);
+    if (e.image_url) eb.setImage(e.image_url);
+    if (e.thumbnail_url) eb.setThumbnail(e.thumbnail_url);
+    if (e.footer) eb.setFooter({ text: e.footer.slice(0, 256) });
+    if (Array.isArray(e.fields) && e.fields.length > 0) {
+      eb.addFields(
+        e.fields.slice(0, 25).map((f) => ({
+          name: f.name.slice(0, 256),
+          value: f.value.slice(0, 1024),
+          inline: Boolean(f.inline),
+        }))
+      );
+    }
+    payload.embeds = [eb];
+  }
+
+  if (cmd.components_config?.buttons && cmd.components_config.buttons.length > 0) {
+    const cols = Math.max(1, Math.min(5, Number(cmd.components_config.colunas ?? 2)));
+    const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+    const btns = cmd.components_config.buttons.slice(0, 15);
+    for (let i = 0; i < btns.length && rows.length < 5; i += cols) {
+      const slice = btns.slice(i, i + cols);
+      const row = new ActionRowBuilder<ButtonBuilder>();
+      slice.forEach((b, offset) => {
+        const idx = i + offset;
+        const builder = new ButtonBuilder()
+          .setLabel(b.label.slice(0, 80))
+          .setStyle(mapDiscordButtonStyle(b.style));
+        if (b.emoji) {
+          try {
+            builder.setEmoji(b.emoji);
+          } catch {
+            // Ignora emoji invalido
+          }
+        }
+        if (b.style === "link" && b.url) {
+          builder.setURL(b.url);
+        } else {
+          builder.setCustomId(`cmd_btn:${cmd.id}:${idx}`);
+        }
+        row.addComponents(builder);
+      });
+      rows.push(row);
+    }
+    if (rows.length > 0) {
+      payload.components = rows;
+    }
+  }
+
+  if (!payload.content && !payload.embeds?.length) {
+    payload.content = "Comando executado.";
+  }
+
+  return payload;
 }
 
 const COMMANDS_CACHE_TTL_MS = 30_000;
@@ -47,7 +217,7 @@ export async function getEnabledDiscordCommands(
 
   const { data, error } = await admin
     .from("commands")
-    .select("id, community_id, trigger, response_text, platform_scope")
+    .select("*")
     .eq("community_id", communityId)
     .eq("enabled", true)
     .in("platform_scope", ["all", "discord"]);
@@ -80,14 +250,18 @@ export function matchCommandTrigger(
   const trimmed = content.trim();
   if (!trimmed) return null;
 
-  const sorted = [...commands].sort(
-    (a, b) => b.trigger.trim().length - a.trigger.trim().length
-  );
+  const candidates: Array<{ trigger: string; cmd: CachedCommand }> = [];
+  for (const cmd of commands) {
+    const trigs = [cmd.trigger, ...(Array.isArray(cmd.aliases) ? cmd.aliases : [])];
+    for (const raw of trigs) {
+      const t = String(raw ?? "").trim();
+      if (t) candidates.push({ trigger: t, cmd });
+    }
+  }
 
-  for (const cmd of sorted) {
-    const trigger = cmd.trigger.trim();
-    if (!trigger) continue;
+  candidates.sort((a, b) => b.trigger.length - a.trigger.length);
 
+  for (const { trigger, cmd } of candidates) {
     if (
       trimmed.length >= trigger.length &&
       trimmed.slice(0, trigger.length).toLowerCase() === trigger.toLowerCase()
@@ -138,13 +312,19 @@ export async function syncGuildSlashCommands(
 
   const cmdMap = new Map<string, { name: string; description: string }>();
   for (const cmd of commands) {
-    if (!cmd.trigger.trim().startsWith("/")) continue;
-    const name = cmd.trigger.trim().slice(1).toLowerCase();
-    if (/^[a-z0-9_-]{1,32}$/.test(name)) {
-      cmdMap.set(name, {
-        name,
-        description: `Comando automático ${cmd.trigger.trim()}`.slice(0, 100),
-      });
+    const trigs = [cmd.trigger, ...(Array.isArray(cmd.aliases) ? cmd.aliases : [])];
+    for (const rawTrig of trigs) {
+      const raw = String(rawTrig ?? "").trim();
+      if (!raw.startsWith("/")) continue;
+      const name = raw.slice(1).toLowerCase();
+      if (/^[a-z0-9_-]{1,32}$/.test(name) && !cmdMap.has(name)) {
+        cmdMap.set(name, {
+          name,
+          description: (
+            cmd.description?.trim() || `Comando automático ${raw}`
+          ).slice(0, 100),
+        });
+      }
     }
   }
   for (const fl of flowTriggers ?? []) {
@@ -215,9 +395,10 @@ export async function handleSlashCommandInteraction(
 
   const commands = await getEnabledDiscordCommands(admin, community.id);
   const expectedTrigger = `/${interaction.commandName.toLowerCase()}`;
-  const matched = commands.find(
-    (c) => c.trigger.trim().toLowerCase() === expectedTrigger
-  );
+  const matched = commands.find((c) => {
+    const trigs = [c.trigger, ...(Array.isArray(c.aliases) ? c.aliases : [])];
+    return trigs.some((t) => String(t ?? "").trim().toLowerCase() === expectedTrigger);
+  });
 
   if (!matched) {
     let identityId: string | null = null;
@@ -243,10 +424,32 @@ export async function handleSlashCommandInteraction(
     return;
   }
 
-  try {
-    await interaction.reply({ content: matched.response_text });
+  const memberRoles =
+    interaction.member && "roles" in interaction.member
+      ? Array.isArray(interaction.member.roles)
+        ? interaction.member.roles
+        : [...interaction.member.roles.cache.keys()]
+      : [];
 
-    const replyMsg = await interaction.fetchReply();
+  const access = checkDiscordCommandAccess(matched, {
+    userId: interaction.user.id,
+    channelId: interaction.channelId,
+    roleIds: memberRoles,
+    isDm: !interaction.guildId,
+  });
+  if (!access.ok) {
+    await interaction.reply({ content: access.reason, ephemeral: true });
+    return;
+  }
+
+  try {
+    const replyPayload = buildDiscordCommandReplyPayload(matched);
+    await interaction.reply({
+      ...replyPayload,
+      ephemeral: Boolean(matched.ephemeral),
+    });
+
+    const replyMsg = matched.ephemeral ? null : await interaction.fetchReply().catch(() => null);
 
     const channelName =
       interaction.channel &&
@@ -281,7 +484,7 @@ export async function handleSlashCommandInteraction(
     await admin.rpc("increment_command_uses", { cmd_id: matched.id });
 
     let savedReplyId: string | null = null;
-    if (channel) {
+    if (channel && replyMsg) {
       const { data: savedReply } = await admin
         .from("messages")
         .upsert(
@@ -317,23 +520,79 @@ export async function handleSlashCommandInteraction(
       },
     });
 
-    await emitEvent(admin, {
-      workspaceId: community.workspace_id,
-      communityId: community.id,
-      type: "message.created",
-      payload: {
-        message_id: savedReplyId,
-        channel_id: channel?.id ?? null,
-        platform: "discord",
-        direction: "out",
-        content: matched.response_text,
-        external_message_id: replyMsg.id,
-      },
-    });
+    if (replyMsg) {
+      await emitEvent(admin, {
+        workspaceId: community.workspace_id,
+        communityId: community.id,
+        type: "message.created",
+        payload: {
+          message_id: savedReplyId,
+          channel_id: channel?.id ?? null,
+          platform: "discord",
+          direction: "out",
+          content: matched.response_text,
+          external_message_id: replyMsg.id,
+        },
+      });
+    }
   } catch (err) {
     console.error(
       "[Worker] Erro ao responder slash command:",
       formatDiscordError(err)
     );
   }
+}
+
+export async function handleDiscordCommandButton(
+  admin: SupabaseClient,
+  interaction: ButtonInteraction
+): Promise<boolean> {
+  if (!interaction.customId.startsWith("cmd_btn:")) return false;
+  const [, cmdId, idxStr] = interaction.customId.split(":");
+  const btnIdx = Number(idxStr ?? -1);
+  if (!cmdId || !Number.isInteger(btnIdx) || btnIdx < 0) {
+    await interaction.reply({ content: "Botão inválido.", ephemeral: true });
+    return true;
+  }
+
+  const { data: cmd } = await admin
+    .from("commands")
+    .select("*")
+    .eq("id", cmdId)
+    .maybeSingle();
+
+  const comps = (cmd?.components_config ?? null) as CommandComponentsConfig | null;
+  const btn = comps?.buttons?.[btnIdx];
+  if (!btn) {
+    await interaction.reply({
+      content: "Este botão não está mais configurado.",
+      ephemeral: true,
+    });
+    return true;
+  }
+
+  const msgs: string[] = [];
+  if (btn.role_id && interaction.guild && interaction.member) {
+    try {
+      const member = await interaction.guild.members.fetch(interaction.user.id);
+      if (member.roles.cache.has(btn.role_id)) {
+        await member.roles.remove(btn.role_id, `Botão comando ${cmd?.trigger ?? cmdId}`);
+        msgs.push("Cargo removido com sucesso.");
+      } else {
+        await member.roles.add(btn.role_id, `Botão comando ${cmd?.trigger ?? cmdId}`);
+        msgs.push("Cargo atribuído com sucesso.");
+      }
+    } catch (err) {
+      msgs.push(`Não foi possível atualizar o cargo (${formatDiscordError(err)}).`);
+    }
+  }
+  if (btn.reply_text) {
+    msgs.unshift(btn.reply_text);
+  }
+
+  await interaction.reply({
+    content: msgs.join("\n\n") || "Ação executada!",
+    ephemeral: true,
+  });
+  return true;
 }

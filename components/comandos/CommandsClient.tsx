@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Edit3, Plus, Terminal, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Edit3, Plus, Terminal, Trash2 } from "lucide-react";
 import type { Platform } from "@/lib/config";
 import { ROUTES } from "@/lib/routes";
 import type { Command, PlatformScope } from "@/lib/types/database";
@@ -37,6 +37,15 @@ export function CommandsClient() {
   const [responseText, setResponseText] = useState("");
   const [platformScope, setPlatformScope] = useState<PlatformScope>("all");
   const [enabled, setEnabled] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [description, setDescription] = useState("");
+  const [ephemeral, setEphemeral] = useState(false);
+  const [allowDm, setAllowDm] = useState(true);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [aliasesText, setAliasesText] = useState("");
+  const [embedTitle, setEmbedTitle] = useState("");
+  const [embedDescription, setEmbedDescription] = useState("");
+  const [embedColor, setEmbedColor] = useState("#5865F2");
   const [saving, setSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<Command | null>(null);
@@ -80,6 +89,15 @@ export function CommandsClient() {
     setResponseText("");
     setPlatformScope("all");
     setEnabled(true);
+    setShowAdvanced(false);
+    setDescription("");
+    setEphemeral(false);
+    setAllowDm(true);
+    setCooldownSeconds(0);
+    setAliasesText("");
+    setEmbedTitle("");
+    setEmbedDescription("");
+    setEmbedColor("#5865F2");
     setModalOpen(true);
   }
 
@@ -90,6 +108,29 @@ export function CommandsClient() {
     setResponseText(cmd.response_text);
     setPlatformScope(cmd.platform_scope);
     setEnabled(cmd.enabled);
+    const ec = (cmd.embed_config ?? null) as {
+      title?: string;
+      description?: string;
+      color?: string;
+    } | null;
+    const hasAdv = Boolean(
+      cmd.description ||
+        cmd.ephemeral ||
+        cmd.allow_dm === false ||
+        (cmd.cooldown_seconds ?? 0) > 0 ||
+        (cmd.aliases?.length ?? 0) > 0 ||
+        ec?.title ||
+        ec?.description
+    );
+    setShowAdvanced(hasAdv);
+    setDescription(cmd.description ?? "");
+    setEphemeral(Boolean(cmd.ephemeral));
+    setAllowDm(cmd.allow_dm !== false);
+    setCooldownSeconds(cmd.cooldown_seconds ?? 0);
+    setAliasesText((cmd.aliases ?? []).join(", "));
+    setEmbedTitle(ec?.title ?? "");
+    setEmbedDescription(ec?.description ?? "");
+    setEmbedColor(ec?.color ?? "#5865F2");
     setModalOpen(true);
   }
 
@@ -100,6 +141,12 @@ export function CommandsClient() {
       const url = editing ? `/api/commands/${editing.id}` : "/api/commands";
       const method = editing ? "PATCH" : "POST";
 
+      const parsedAliases = aliasesText
+        .split(",")
+        .map((a) => a.trim().toLowerCase())
+        .filter((a) => a.length >= 2);
+      const hasEmbed = Boolean(embedTitle.trim() || embedDescription.trim());
+
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -109,6 +156,22 @@ export function CommandsClient() {
           responseText,
           platformScope,
           enabled,
+          ...(description.trim() ? { description: description.trim() } : editing ? { description: null } : {}),
+          ...(ephemeral ? { ephemeral: true } : editing ? { ephemeral: false } : {}),
+          ...(!allowDm ? { allowDm: false } : editing ? { allowDm: true } : {}),
+          ...(cooldownSeconds > 0 ? { cooldownSeconds } : editing ? { cooldownSeconds: 0 } : {}),
+          ...(parsedAliases.length > 0 ? { aliases: parsedAliases } : editing ? { aliases: [] } : {}),
+          ...(hasEmbed
+            ? {
+                embedConfig: {
+                  ...(embedTitle.trim() ? { title: embedTitle.trim() } : {}),
+                  ...(embedDescription.trim() ? { description: embedDescription.trim() } : {}),
+                  ...(embedColor.trim() ? { color: embedColor.trim() } : {}),
+                },
+              }
+            : editing
+              ? { embedConfig: null }
+              : {}),
         }),
       });
 
@@ -284,6 +347,14 @@ export function CommandsClient() {
                         {cmd.uses_count}{" "}
                         {cmd.uses_count === 1 ? "uso" : "usos"}
                       </Badge>
+                      {cmd.ephemeral ? <Badge variant="neutral">Ephemeral</Badge> : null}
+                      {cmd.embed_config ? <Badge variant="neutral">Embed</Badge> : null}
+                      {(cmd.aliases?.length ?? 0) > 0 ? (
+                        <Badge variant="neutral">+{cmd.aliases!.length} alias</Badge>
+                      ) : null}
+                      {(cmd.cooldown_seconds ?? 0) > 0 ? (
+                        <Badge variant="neutral">{cmd.cooldown_seconds}s cooldown</Badge>
+                      ) : null}
                     </div>
 
                     <p className="whitespace-pre-wrap text-sm text-[var(--text-primary)]">
@@ -395,6 +466,97 @@ export function CommandsClient() {
             />
             Comando ativo imediatamente
           </label>
+
+          <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-primary)]/40 p-3">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-semibold text-[var(--text-primary)]"
+            >
+              <span>Opções avançadas (Slash description, Ephemeral, Embed, Cooldown, Aliases)</span>
+              {showAdvanced ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+            </button>
+
+            {showAdvanced ? (
+              <div className="mt-3 space-y-3 border-t border-[var(--border-default)] pt-3">
+                <Input
+                  label="Descrição no menu / (opcional)"
+                  placeholder="Ex.: Mostra os planos e valores disponíveis"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Aliases (separados por vírgula)"
+                    placeholder="Ex.: !cat, /produtos"
+                    value={aliasesText}
+                    onChange={(e) => setAliasesText(e.target.value)}
+                  />
+                  <Input
+                    label="Cooldown por usuário (segundos)"
+                    type="number"
+                    min={0}
+                    max={86400}
+                    value={String(cooldownSeconds)}
+                    onChange={(e) =>
+                      setCooldownSeconds(Math.max(0, Number(e.target.value) || 0))
+                    }
+                  />
+                </div>
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ephemeral}
+                      onChange={(e) => setEphemeral(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                    />
+                    Ephemeral (só quem executou vê no Discord)
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowDm}
+                      onChange={(e) => setAllowDm(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                    />
+                    Permitir em DM / privado
+                  </label>
+                </div>
+                <div className="space-y-2 rounded-lg border border-[var(--border-default)] p-2.5">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    Embed / Cartão Rico (opcional)
+                  </span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <Input
+                        label="Título do Embed"
+                        placeholder="Ex.: Catálogo Oficial"
+                        value={embedTitle}
+                        onChange={(e) => setEmbedTitle(e.target.value)}
+                      />
+                    </div>
+                    <Input
+                      label="Cor Hex"
+                      placeholder="#5865F2"
+                      value={embedColor}
+                      onChange={(e) => setEmbedColor(e.target.value)}
+                    />
+                  </div>
+                  <Textarea
+                    label="Descrição do Embed"
+                    placeholder="Texto formatado do cartão (no Telegram vira HTML em negrito)."
+                    value={embedDescription}
+                    onChange={(e) => setEmbedDescription(e.target.value)}
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           <div className="flex justify-end gap-3 pt-2">
             <Button

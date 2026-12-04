@@ -110,7 +110,7 @@ export default function AiDocsPage() {
               <li><code>get_workspace_stats</code> e <code>get_summary</code></li>
               <li><code>get_platform_requirements</code> (permissões e status)</li>
               <li><code>send_message</code>, <code>delete_message</code>, <code>mute_member</code>, <code>kick_member</code>, <code>ban_member</code>, <code>unban_member</code></li>
-              <li><code>list_commands</code>, <code>upsert_command</code> (<code>!comando</code> ou <code>/comando</code> nativo) e <code>sync_commands</code></li>
+              <li><code>list_commands</code>, <code>get_command_schema</code>, <code>upsert_command</code> (<code>!comando</code> ou <code>/comando</code> rico com embed/botões/cooldown) e <code>sync_commands</code></li>
             </ul>
             <p className="mt-2 text-[11px] text-text-secondary">
               Comandos iniciados com <code>/</code> são registrados automaticamente no menu <code>/</code> do Telegram (<code>setMyCommands</code>) e como Slash Commands na guild do Discord, retornando confirmação em <code>native_slash_sync</code>.
@@ -133,10 +133,11 @@ export default function AiDocsPage() {
               Fluxos de Conversa
             </p>
             <ul className="mt-2 space-y-1 text-text-secondary">
-              <li><code>get_flow_schema</code></li>
-              <li><code>list_flows</code></li>
-              <li><code>propose_flow</code> (escopo <code>flows:write</code>)</li>
-              <li>Sem leitura de mensagens privadas de sessão</li>
+              <li><code>get_flow_schema</code> (esquema completo + <code>condicao</code>, <code>multi_escolha</code>, <code>url</code> e colunas)</li>
+              <li><code>simulate_flow</code> (simulação dry-run de caminhos e variáveis)</li>
+              <li><code>list_flows</code>, <code>propose_flow</code> (escopo <code>flows:write</code>)</li>
+              <li><code>get_flow_diagnostics</code> e <code>manage_flow</code> (pausar, atualizar rascunho ou propor ativação/versão)</li>
+              <li>Zero acesso a dados pessoais (PII) de sessões</li>
             </ul>
           </div>
         </div>

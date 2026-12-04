@@ -73,6 +73,8 @@ export type FlowEffect =
       passoId: string;
       texto: string;
       imagemUrl?: string;
+      colunas?: number;
+      allowBack?: boolean;
       botoes: Array<{ label: string; nextPasso?: string; index: number }>;
     }
   | {
@@ -82,6 +84,12 @@ export type FlowEffect =
       rotulo: string;
       subtipo: PerguntarSubtype;
       erro?: string;
+      colunas?: number;
+      obrigatorio?: boolean;
+      valorPadrao?: string;
+      allowBack?: boolean;
+      allowSkip?: boolean;
+      selectedValues?: string[];
       opcoes: Array<{ label: string; valor: string }>;
       modalGroup?: Array<{
         passoId: string;
@@ -540,6 +548,8 @@ export async function startFlowSession(
     externalUserId: string;
     identityId?: string | null;
     username?: string | null;
+    channelExternalId?: string | null;
+    roleIds?: string[];
   }
 ): Promise<{
   ok: boolean;
@@ -584,6 +594,36 @@ export async function startFlowSession(
 
   if (!definition.passos || definition.passos.length === 0) {
     return { ok: false, effects: [], error: "Fluxo sem passos configurados." };
+  }
+
+  // Validação de escopo (plataforma, canal, cargo)
+  const cfgPlatforms = definition.config?.plataformas ?? [];
+  if (cfgPlatforms.length > 0 && !cfgPlatforms.includes(input.platform)) {
+    return {
+      ok: false,
+      effects: [],
+      error: `Este fluxo está restrito à(s) plataforma(s): ${cfgPlatforms.join(", ")}.`,
+    };
+  }
+  const cfgChannels = definition.config?.canais_permitidos ?? [];
+  if (cfgChannels.length > 0 && input.channelExternalId) {
+    if (!cfgChannels.includes(input.channelExternalId)) {
+      return {
+        ok: false,
+        effects: [],
+        error: "Este fluxo não está liberado neste canal.",
+      };
+    }
+  }
+  const cfgRoles = definition.config?.cargos_permitidos ?? [];
+  if (cfgRoles.length > 0 && input.platform === "discord" && input.roleIds) {
+    if (!input.roleIds.some((r) => cfgRoles.includes(r))) {
+      return {
+        ok: false,
+        effects: [],
+        error: "Você não possui o cargo necessário para iniciar este fluxo.",
+      };
+    }
   }
 
   // Expira sessões vencidas desse usuário antes de validar unicidade/taxa
@@ -634,13 +674,25 @@ export async function startFlowSession(
     .maybeSingle();
 
   if (openSession) {
-    return {
-      ok: false,
-      session: openSession as FlowSessionRow,
-      effects: [],
-      error:
-        "Você já tem um atendimento em andamento. Responda a etapa atual ou envie /cancelar para recomeçar.",
-    };
+    if (definition.config?.permitir_multiplas_sessoes) {
+      await admin
+        .from("flow_sessions")
+        .update({
+          estado: "cancelada",
+          vars_cifradas: null,
+          concluido_em: nowIso,
+          atualizado_em: nowIso,
+        })
+        .eq("id", (openSession as FlowSessionRow).id);
+    } else {
+      return {
+        ok: false,
+        session: openSession as FlowSessionRow,
+        effects: [],
+        error:
+          "Você já tem um atendimento em andamento. Responda a etapa atual ou envie /cancelar para recomeçar.",
+      };
+    }
   }
 
   const timeoutMin = Number(
@@ -752,6 +804,11 @@ export async function advanceFlowSession(
     buttonIndex?: number;
     consentAccepted?: boolean;
     cancelRequested?: boolean;
+    backRequested?: boolean;
+    skipRequested?: boolean;
+    restartRequested?: boolean;
+    multiToggleValue?: string;
+    multiConfirm?: boolean;
     jaPagueiClicked?: boolean;
     username?: string | null;
     initialStart?: boolean;
@@ -932,6 +989,29 @@ export async function advanceFlowSession(
     let aguardandoRef = session.aguardando_referencia;
     let nextTimeoutAt = session.expira_em;
 
+    const getHistory = (): string[] =>
+      Array.isArray(vars.__history) ? (vars.__history as string[]) : [];
+    const pushHistory = (stepId: string) => {
+      const h = getHistory();
+      if (h[h.length - 1] !== stepId) {
+        vars.__history = [...h.slice(-29), stepId];
+      }
+    };
+    const popHistory = (): string | undefined => {
+      const h = [...getHistory()];
+      const prev = h.pop();
+      vars.__history = h;
+      return prev;
+    };
+    const canGoBack = () =>
+      definition.config?.permitir_voltar !== false && getHistory().length > 0;
+
+    const trimmedCmd = input.inputText?.trim().toLowerCase() ?? "";
+    const isRestartCmd =
+      Boolean(input.restartRequested) || trimmedCmd === "/reiniciar";
+    const isBackCmd = Boolean(input.backRequested) || trimmedCmd === "/voltar";
+    const isSkipCmd = Boolean(input.skipRequested) || trimmedCmd === "/pular";
+
     // 1. Tratamento de consentimento de privacidade
     if (currentPassoId === "__consent__") {
       if (!input.consentAccepted) {
@@ -972,6 +1052,57 @@ export async function advanceFlowSession(
       });
 
       currentPassoId = definition.passos[0].id;
+    } else if (!input.initialStart && isRestartCmd) {
+      if (definition.config?.permitir_reiniciar === false) {
+        effects.push({
+          type: "send_message",
+          passoId: currentPassoId,
+          texto: "Não é permitido reiniciar este fluxo no meio do atendimento.",
+          botoes: [],
+        });
+        return { ok: true, session, effects };
+      }
+      for (const k of Object.keys(vars)) {
+        delete vars[k];
+      }
+      tentativas = 0;
+      currentPassoId = definition.passos[0].id;
+    } else if (!input.initialStart && isBackCmd) {
+      const prevId =
+        definition.config?.permitir_voltar !== false ? popHistory() : undefined;
+      if (!prevId) {
+        const curStep = definition.passos.find((p) => p.id === currentPassoId);
+        if (curStep?.tipo === "perguntar") {
+          effects.push({
+            type: "ask_input",
+            passoId: curStep.id,
+            chave: curStep.chave,
+            rotulo: interpolateFlowTemplate(curStep.rotulo, vars),
+            subtipo: curStep.subtipo,
+            colunas: curStep.colunas ?? 1,
+            obrigatorio: curStep.obrigatorio,
+            valorPadrao: curStep.valor_padrao,
+            allowBack: false,
+            allowSkip: !curStep.obrigatorio,
+            selectedValues: Array.isArray(vars[`__sel_${curStep.id}`])
+              ? (vars[`__sel_${curStep.id}`] as string[])
+              : [],
+            erro: "Você já está na primeira etapa (ou voltar está desabilitado).",
+            opcoes: curStep.opcoes,
+            modalGroup: collectModalGroup(definition, curStep),
+          });
+        } else {
+          effects.push({
+            type: "send_message",
+            passoId: currentPassoId,
+            texto: "Não há etapa anterior para voltar.",
+            botoes: [],
+          });
+        }
+        return { ok: true, session, effects };
+      }
+      tentativas = 0;
+      currentPassoId = prevId;
     } else if (!input.initialStart) {
       // 2. Processa entrada do usuário para o passo que estava aguardando
       const waitingStep = definition.passos.find((p) => p.id === currentPassoId);
@@ -980,8 +1111,119 @@ export async function advanceFlowSession(
       }
 
       if (waitingStep.tipo === "perguntar") {
-        // Suporte a múltiplas respostas vindas de Modal Discord
-        if (input.modalAnswers && Object.keys(input.modalAnswers).length > 0) {
+        // Pular pergunta opcional (/pular ou botão Pular)
+        if (isSkipCmd) {
+          if (waitingStep.obrigatorio) {
+            effects.push({
+              type: "ask_input",
+              passoId: waitingStep.id,
+              chave: waitingStep.chave,
+              rotulo: interpolateFlowTemplate(waitingStep.rotulo, vars),
+              subtipo: waitingStep.subtipo,
+              colunas: waitingStep.colunas ?? 1,
+              obrigatorio: true,
+              valorPadrao: waitingStep.valor_padrao,
+              allowBack: canGoBack(),
+              allowSkip: false,
+              erro: "Esta pergunta é obrigatória e não pode ser pulada.",
+              opcoes: waitingStep.opcoes,
+              modalGroup: collectModalGroup(definition, waitingStep),
+            });
+            return { ok: true, session, effects };
+          }
+          vars[waitingStep.chave] = waitingStep.valor_padrao?.trim() ?? "";
+          delete vars[`__sel_${waitingStep.id}`];
+          pushHistory(waitingStep.id);
+          tentativas = 0;
+          await logFlowStep(admin, {
+            workspaceId: session.workspace_id,
+            sessionId: session.id,
+            passo: waitingStep.id,
+            tipo: "perguntar",
+            status: "ok",
+          });
+          currentPassoId =
+            waitingStep.next_passo ??
+            resolveDefaultNextStepId(definition, waitingStep.id) ??
+            "__end__";
+        } else if (
+          waitingStep.subtipo === "multi_escolha" &&
+          (input.multiToggleValue !== undefined || input.multiConfirm)
+        ) {
+          const selKey = `__sel_${waitingStep.id}`;
+          let selected = Array.isArray(vars[selKey])
+            ? [...(vars[selKey] as string[])]
+            : [];
+          if (input.multiToggleValue !== undefined) {
+            const val = input.multiToggleValue;
+            if (selected.includes(val)) {
+              selected = selected.filter((v) => v !== val);
+            } else {
+              selected.push(val);
+            }
+            vars[selKey] = selected;
+            await admin
+              .from("flow_sessions")
+              .update({
+                vars_cifradas: encryptFlowVars(vars),
+                atualizado_em: nowIso,
+              })
+              .eq("id", session.id);
+            effects.push({
+              type: "ask_input",
+              passoId: waitingStep.id,
+              chave: waitingStep.chave,
+              rotulo: interpolateFlowTemplate(waitingStep.rotulo, vars),
+              subtipo: waitingStep.subtipo,
+              colunas: waitingStep.colunas ?? 1,
+              obrigatorio: waitingStep.obrigatorio,
+              valorPadrao: waitingStep.valor_padrao,
+              allowBack: canGoBack(),
+              allowSkip: !waitingStep.obrigatorio,
+              selectedValues: selected,
+              opcoes: waitingStep.opcoes,
+            });
+            return { ok: true, session, effects };
+          }
+
+          // Confirmação da seleção múltipla
+          if (selected.length === 0 && waitingStep.obrigatorio) {
+            effects.push({
+              type: "ask_input",
+              passoId: waitingStep.id,
+              chave: waitingStep.chave,
+              rotulo: interpolateFlowTemplate(waitingStep.rotulo, vars),
+              subtipo: waitingStep.subtipo,
+              colunas: waitingStep.colunas ?? 1,
+              obrigatorio: waitingStep.obrigatorio,
+              valorPadrao: waitingStep.valor_padrao,
+              allowBack: canGoBack(),
+              allowSkip: false,
+              selectedValues: [],
+              erro: "Selecione pelo menos uma opção antes de confirmar.",
+              opcoes: waitingStep.opcoes,
+            });
+            return { ok: true, session, effects };
+          }
+          vars[waitingStep.chave] =
+            selected.length > 0
+              ? selected.join(",")
+              : (waitingStep.valor_padrao?.trim() ?? "");
+          delete vars[selKey];
+          pushHistory(waitingStep.id);
+          tentativas = 0;
+          await logFlowStep(admin, {
+            workspaceId: session.workspace_id,
+            sessionId: session.id,
+            passo: waitingStep.id,
+            tipo: "perguntar",
+            status: "ok",
+          });
+          currentPassoId =
+            waitingStep.next_passo ??
+            resolveDefaultNextStepId(definition, waitingStep.id) ??
+            "__end__";
+        } else if (input.modalAnswers && Object.keys(input.modalAnswers).length > 0) {
           let cursorStep: FlowStep | undefined = waitingStep;
           while (cursorStep && cursorStep.tipo === "perguntar") {
             const rawVal = input.modalAnswers[cursorStep.chave];
@@ -1097,9 +1339,17 @@ export async function advanceFlowSession(
               type: "ask_input",
               passoId: waitingStep.id,
               chave: waitingStep.chave,
-              rotulo: waitingStep.rotulo,
+              rotulo: interpolateFlowTemplate(waitingStep.rotulo, vars),
               subtipo: waitingStep.subtipo,
               erro: check.error,
+              colunas: waitingStep.colunas ?? 1,
+              obrigatorio: waitingStep.obrigatorio,
+              valorPadrao: waitingStep.valor_padrao,
+              allowBack: canGoBack(),
+              allowSkip: !waitingStep.obrigatorio,
+              selectedValues: Array.isArray(vars[`__sel_${waitingStep.id}`])
+                ? (vars[`__sel_${waitingStep.id}`] as string[])
+                : [],
               opcoes: waitingStep.opcoes,
               modalGroup: collectModalGroup(definition, waitingStep),
             });
@@ -1107,6 +1357,8 @@ export async function advanceFlowSession(
           }
 
           vars[waitingStep.chave] = check.value;
+          delete vars[`__sel_${waitingStep.id}`];
+          pushHistory(waitingStep.id);
           tentativas = 0;
           await logFlowStep(admin, {
             workspaceId: session.workspace_id,
@@ -1124,8 +1376,16 @@ export async function advanceFlowSession(
             type: "ask_input",
             passoId: waitingStep.id,
             chave: waitingStep.chave,
-            rotulo: waitingStep.rotulo,
+            rotulo: interpolateFlowTemplate(waitingStep.rotulo, vars),
             subtipo: waitingStep.subtipo,
+            colunas: waitingStep.colunas ?? 1,
+            obrigatorio: waitingStep.obrigatorio,
+            valorPadrao: waitingStep.valor_padrao,
+            allowBack: canGoBack(),
+            allowSkip: !waitingStep.obrigatorio,
+            selectedValues: Array.isArray(vars[`__sel_${waitingStep.id}`])
+              ? (vars[`__sel_${waitingStep.id}`] as string[])
+              : [],
             opcoes: waitingStep.opcoes,
             modalGroup: collectModalGroup(definition, waitingStep),
           });
@@ -1142,6 +1402,8 @@ export async function advanceFlowSession(
             passoId: waitingStep.id,
             texto: interpolateFlowTemplate(waitingStep.texto, vars),
             imagemUrl: waitingStep.imagem_url,
+            colunas: waitingStep.colunas ?? 1,
+            allowBack: canGoBack(),
             botoes: waitingStep.botoes.map((b, index) => ({
               label: b.label,
               nextPasso: b.next_passo,
@@ -1151,6 +1413,7 @@ export async function advanceFlowSession(
           return { ok: true, session, effects };
         }
         vars[`btn_${waitingStep.id}`] = chosen.label;
+        pushHistory(waitingStep.id);
         currentPassoId =
           chosen.next_passo ??
           waitingStep.next_passo ??
@@ -1225,6 +1488,8 @@ export async function advanceFlowSession(
           passoId: step.id,
           texto: rendered,
           imagemUrl: step.imagem_url,
+          colunas: step.colunas ?? 1,
+          allowBack: canGoBack(),
           botoes: step.botoes.map((b, index) => ({
             label: b.label,
             nextPasso: b.next_passo,
@@ -1257,6 +1522,14 @@ export async function advanceFlowSession(
           chave: step.chave,
           rotulo: interpolateFlowTemplate(step.rotulo, vars),
           subtipo: step.subtipo,
+          colunas: step.colunas ?? 1,
+          obrigatorio: step.obrigatorio,
+          valorPadrao: step.valor_padrao,
+          allowBack: canGoBack(),
+          allowSkip: !step.obrigatorio,
+          selectedValues: Array.isArray(vars[`__sel_${step.id}`])
+            ? (vars[`__sel_${step.id}`] as string[])
+            : [],
           opcoes: step.opcoes,
           modalGroup: collectModalGroup(definition, step),
         });

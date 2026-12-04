@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { InlineKeyboard } from "grammy";
 import { z } from "zod";
+import {
+  formatRichCommandAsTelegramHtml,
+  type CommandComponentsConfig,
+  type CommandEmbedConfig,
+} from "@/lib/commands/schema";
 import { createAdminClient } from "@/lib/supabase/server";
 import { hashSecretSha256, timingSafeEqualStr } from "@/lib/security/crypto";
 import { ingestInboundMessage } from "@/lib/adapters/ingest";
@@ -467,6 +473,43 @@ export async function POST(
           return NextResponse.json({ ok: true, flow: true });
         }
       }
+      if (cq.data?.startsWith("cmdb:")) {
+        const [, cmdId, btnIdxStr] = cq.data.split(":");
+        const btnIdx = Number(btnIdxStr ?? -1);
+        const bot = await getTelegramBotForCommunity(admin, community.id);
+        if (cmdId && Number.isInteger(btnIdx) && btnIdx >= 0) {
+          const { data: cmdRow } = await admin
+            .from("commands")
+            .select("*")
+            .eq("id", cmdId)
+            .eq("community_id", community.id)
+            .maybeSingle();
+          const comps = (cmdRow?.components_config ?? null) as CommandComponentsConfig | null;
+          const btn = comps?.buttons?.[btnIdx];
+          if (btn?.reply_text) {
+            await bot.api
+              .answerCallbackQuery(cq.id, {
+                text: btn.reply_text.slice(0, 190),
+                show_alert: btn.reply_text.length > 60,
+              })
+              .catch(() => undefined);
+            if (cq.message?.chat?.id && btn.reply_text.length > 190) {
+              await withTelegramRetry(
+                () =>
+                  bot.api.sendMessage(cq.message!.chat.id, btn.reply_text!, {
+                    reply_parameters: cq.message?.message_id
+                      ? { message_id: cq.message.message_id }
+                      : undefined,
+                  }),
+                { rateLimitKey: String(cq.message.chat.id) }
+              ).catch(() => undefined);
+            }
+            return NextResponse.json({ ok: true, command_button: true });
+          }
+        }
+        await bot.api.answerCallbackQuery(cq.id).catch(() => undefined);
+        return NextResponse.json({ ok: true });
+      }
       if (cq.data?.startsWith("captcha:")) {
         await handleTelegramCaptchaCallback(
           admin,
@@ -641,16 +684,44 @@ export async function POST(
 
     // Executa comando automático caso tenha dado match
     if (ingestResult.matchedCommand) {
+      const matchedCmd = ingestResult.matchedCommand;
       const bot = await getTelegramBotForCommunity(admin, community.id);
       const replyNumId = parseTelegramNumericMessageId(
         normalized.externalMessageId
       );
+      const embedCfg = (matchedCmd.embed_config ?? null) as CommandEmbedConfig | null;
+      const compsCfg = (matchedCmd.components_config ?? null) as CommandComponentsConfig | null;
+      const messageText = embedCfg
+        ? formatRichCommandAsTelegramHtml({
+            response_text: matchedCmd.response_text,
+            embed_config: embedCfg,
+          })
+        : matchedCmd.response_text;
+
+      let replyKb: InlineKeyboard | undefined;
+      if (compsCfg?.buttons && compsCfg.buttons.length > 0) {
+        const kb = new InlineKeyboard();
+        const cols = Math.max(1, Math.min(5, Number(compsCfg.colunas ?? 2)));
+        compsCfg.buttons.forEach((b, idx) => {
+          if (idx > 0 && idx % cols === 0) kb.row();
+          const lbl = `${b.emoji ? `${b.emoji} ` : ""}${b.label}`.slice(0, 64);
+          if (b.style === "link" && b.url) {
+            kb.url(lbl, b.url);
+          } else {
+            kb.text(lbl, `cmdb:${matchedCmd.id}:${idx}`);
+          }
+        });
+        replyKb = kb;
+      }
+
       const sent = await withTelegramRetry(
         () =>
           bot.api.sendMessage(
             replyTarget.chatId,
-            ingestResult.matchedCommand!.response_text,
+            messageText,
             {
+              ...(embedCfg ? { parse_mode: "HTML" as const } : {}),
+              ...(replyKb ? { reply_markup: replyKb } : {}),
               ...(replyTarget.threadId
                 ? { message_thread_id: replyTarget.threadId }
                 : {}),

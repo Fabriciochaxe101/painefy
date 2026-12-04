@@ -4,6 +4,10 @@ import { createAdminClient } from "@/lib/supabase/server";
 import { requireApiKey } from "@/lib/api/auth";
 import { syncTelegramBotCommands } from "@/lib/adapters/telegram";
 import { syncDiscordGuildSlashCommandsRest } from "@/lib/discord/commands";
+import {
+  commandComponentsConfigSchema,
+  commandEmbedConfigSchema,
+} from "@/lib/commands/schema";
 
 const createCommandSchema = z.object({
   community_id: z.string().uuid(),
@@ -11,6 +15,15 @@ const createCommandSchema = z.object({
   response_text: z.string().trim().min(1).max(2000),
   platform_scope: z.enum(["all", "discord", "telegram"]).default("all"),
   enabled: z.boolean().default(true),
+  description: z.string().trim().max(100).nullable().optional(),
+  ephemeral: z.boolean().optional(),
+  allow_dm: z.boolean().optional(),
+  cooldown_seconds: z.number().int().min(0).max(86400).optional(),
+  aliases: z.array(z.string().trim().min(2).max(32)).max(15).optional(),
+  allowed_role_ids: z.array(z.string().trim().max(64)).max(30).optional(),
+  allowed_channel_ids: z.array(z.string().trim().max(64)).max(50).optional(),
+  embed_config: commandEmbedConfigSchema.nullable().optional(),
+  components_config: commandComponentsConfigSchema.nullable().optional(),
 });
 
 export async function GET(request: Request) {
@@ -84,15 +97,36 @@ export async function POST(request: Request) {
     normalizedTrigger = `/${normalizedTrigger}`;
   }
 
+  const insertPayload: Record<string, unknown> = {
+    community_id: comm.id,
+    trigger: normalizedTrigger,
+    response_text: parsed.data.response_text,
+    platform_scope: parsed.data.platform_scope,
+    enabled: parsed.data.enabled,
+  };
+  if (parsed.data.description) insertPayload.description = parsed.data.description;
+  if (parsed.data.ephemeral) insertPayload.ephemeral = true;
+  if (parsed.data.allow_dm === false) insertPayload.allow_dm = false;
+  if (parsed.data.cooldown_seconds && parsed.data.cooldown_seconds > 0) {
+    insertPayload.cooldown_seconds = parsed.data.cooldown_seconds;
+  }
+  if (parsed.data.aliases?.length) {
+    insertPayload.aliases = parsed.data.aliases.map((a) => a.toLowerCase());
+  }
+  if (parsed.data.allowed_role_ids?.length) {
+    insertPayload.allowed_role_ids = parsed.data.allowed_role_ids;
+  }
+  if (parsed.data.allowed_channel_ids?.length) {
+    insertPayload.allowed_channel_ids = parsed.data.allowed_channel_ids;
+  }
+  if (parsed.data.embed_config) insertPayload.embed_config = parsed.data.embed_config;
+  if (parsed.data.components_config) {
+    insertPayload.components_config = parsed.data.components_config;
+  }
+
   const { data: cmd, error } = await admin
     .from("commands")
-    .insert({
-      community_id: comm.id,
-      trigger: normalizedTrigger,
-      response_text: parsed.data.response_text,
-      platform_scope: parsed.data.platform_scope,
-      enabled: parsed.data.enabled,
-    })
+    .insert(insertPayload)
     .select("*")
     .single();
 

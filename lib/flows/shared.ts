@@ -15,8 +15,10 @@ export const PERGUNTAR_SUBTYPES = [
   "numero",
   "inteiro",
   "escolha",
+  "multi_escolha",
   "telefone_br",
   "email",
+  "url",
   "sim_nao",
 ] as const;
 
