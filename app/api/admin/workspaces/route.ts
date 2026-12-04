@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { extractRequestIp, recordAuditLog } from "@/lib/audit";
+import {
+  ADMIN_DASHBOARD_CACHE_TTL_MS,
+  getAdminDashboardCache,
+  invalidateAdminDashboardCache,
+  setAdminDashboardCache,
+} from "@/lib/admin/cache";
 
 async function requireSuperAdmin() {
   const supabase = await createClient();
@@ -59,6 +65,7 @@ export async function GET(request: Request) {
   const { admin, user } = ctx;
   const url = new URL(request.url);
   const inspectWorkspaceId = url.searchParams.get("inspectWorkspaceId")?.trim();
+  const forceRefresh = url.searchParams.get("force") === "1";
 
   // Modo "ver como cliente" somente leitura com trilha obrigatória em audit_logs
   if (inspectWorkspaceId) {
@@ -161,6 +168,38 @@ export async function GET(request: Request) {
         recentErrors: wsErrors ?? [],
       },
     });
+  }
+
+  if (!forceRefresh) {
+    const cached = getAdminDashboardCache(ctx.adminRole);
+    if (cached) {
+      const ifNoneMatch = request.headers.get("if-none-match")?.trim();
+      if (ifNoneMatch && ifNoneMatch === cached.etag) {
+        return new NextResponse(null, {
+          status: 304,
+          headers: {
+            ETag: cached.etag,
+            "Cache-Control": `private, max-age=${Math.floor(ADMIN_DASHBOARD_CACHE_TTL_MS / 1000)}`,
+          },
+        });
+      }
+      return NextResponse.json(
+        {
+          ...cached.payload,
+          meta: {
+            cached: true,
+            generatedAt: cached.generatedAt,
+            ttlSeconds: Math.floor(ADMIN_DASHBOARD_CACHE_TTL_MS / 1000),
+          },
+        },
+        {
+          headers: {
+            ETag: cached.etag,
+            "Cache-Control": `private, max-age=${Math.floor(ADMIN_DASHBOARD_CACHE_TTL_MS / 1000)}`,
+          },
+        }
+      );
+    }
   }
 
   const since24hIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
@@ -403,7 +442,7 @@ export async function GET(request: Request) {
   const heartbeatMain =
     heartbeats.find((h) => h.id === "discord-main") ?? heartbeats[0] ?? null;
 
-  return NextResponse.json({
+  const responsePayload = {
     adminRole: ctx.adminRole,
     summary: {
       totalWorkspaces: enrichedWorkspaces.length,
@@ -466,7 +505,25 @@ export async function GET(request: Request) {
       ...m,
       workspace_name: wsNameById.get(m.workspace_id as string) ?? "Workspace",
     })),
-  });
+  };
+
+  const savedCache = setAdminDashboardCache(ctx.adminRole, responsePayload);
+  return NextResponse.json(
+    {
+      ...responsePayload,
+      meta: {
+        cached: false,
+        generatedAt: savedCache.generatedAt,
+        ttlSeconds: Math.floor(ADMIN_DASHBOARD_CACHE_TTL_MS / 1000),
+      },
+    },
+    {
+      headers: {
+        ETag: savedCache.etag,
+        "Cache-Control": `private, max-age=${Math.floor(ADMIN_DASHBOARD_CACHE_TTL_MS / 1000)}`,
+      },
+    }
+  );
 }
 
 export async function POST(request: Request) {
@@ -523,6 +580,7 @@ export async function POST(request: Request) {
       metadata: { plan: data.plan, status: data.status },
       ip,
     });
+    invalidateAdminDashboardCache();
     return NextResponse.json({ ok: true, message: "Plano/status atualizado." });
   }
 
@@ -572,6 +630,7 @@ export async function POST(request: Request) {
         ip,
       });
     }
+    invalidateAdminDashboardCache();
     return NextResponse.json({
       ok: true,
       message: data.outboxId
@@ -616,6 +675,7 @@ export async function POST(request: Request) {
         ip,
       });
     }
+    invalidateAdminDashboardCache();
     return NextResponse.json({ ok: true, message: "Webhook recolocado na fila." });
   }
 
@@ -652,6 +712,7 @@ export async function POST(request: Request) {
         ip,
       });
     }
+    invalidateAdminDashboardCache();
     return NextResponse.json({
       ok: true,
       message: data.errorId ? "Erro removido." : `Erros com mais de ${data.days} dia(s) removidos.`,
@@ -694,6 +755,7 @@ export async function POST(request: Request) {
         ip,
       });
     }
+    invalidateAdminDashboardCache();
     return NextResponse.json({ ok: true, message: "Solicitação LGPD atualizada." });
   }
 

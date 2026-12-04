@@ -32,6 +32,11 @@ import {
   verifySyncPayWebhookRequest,
 } from "../lib/billing/syncpay.ts";
 import {
+  getAdminDashboardCache,
+  invalidateAdminDashboardCache,
+  setAdminDashboardCache,
+} from "../lib/admin/cache.ts";
+import {
   BLUEPRINT_PRESETS,
   FORBIDDEN_BLUEPRINT_PERM_BITS,
   isTeamPreset,
@@ -592,4 +597,22 @@ test("Asaas ciclo completo: renovação estendida, estorno/chargeback e guards d
     "utf8"
   );
   assert.match(loginForm, /resetPasswordForEmail/);
+});
+
+test("Super Admin cache: TTL, ETag determinístico e invalidação em mutação", () => {
+  invalidateAdminDashboardCache();
+  assert.equal(getAdminDashboardCache("super_admin"), null);
+
+  const entry1 = setAdminDashboardCache("super_admin", { summary: { totalWorkspaces: 3 } });
+  const entry2 = setAdminDashboardCache("support_readonly", { summary: { totalWorkspaces: 3 } });
+  assert.ok(entry1.etag.startsWith('"admin-'));
+  assert.equal(entry1.etag, entry2.etag);
+
+  const hit = getAdminDashboardCache("super_admin");
+  assert.ok(hit);
+  assert.equal(hit.etag, entry1.etag);
+
+  invalidateAdminDashboardCache();
+  assert.equal(getAdminDashboardCache("super_admin"), null);
+  assert.equal(getAdminDashboardCache("support_readonly"), null);
 });

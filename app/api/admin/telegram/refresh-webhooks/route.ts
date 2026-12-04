@@ -6,6 +6,7 @@ import {
   TELEGRAM_ALLOWED_UPDATES,
 } from "@/lib/adapters/telegram";
 import { rotateTelegramWebhookSecret } from "@/lib/adapters/telegram-webhook";
+import { invalidateAdminDashboardCache } from "@/lib/admin/cache";
 import { reportError } from "@/lib/observability/sentry";
 
 export async function POST(request: Request) {
@@ -90,6 +91,8 @@ export async function POST(request: Request) {
       });
     }
   }
+
+  invalidateAdminDashboardCache();
 
   return NextResponse.json({
     total: results.length,

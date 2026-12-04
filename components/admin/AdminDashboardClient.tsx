@@ -289,6 +289,19 @@ interface AdminDashboardResponse {
   lgpdRequests?: LgpdRow[];
   auditLogs?: AuditRow[];
   mcpLogs?: McpAuditRow[];
+  meta?: {
+    cached?: boolean;
+    generatedAt?: string;
+    ttlSeconds?: number;
+  };
+}
+
+const ADMIN_CLIENT_CACHE_TTL_MS = 60_000;
+
+interface AdminClientCacheEntry {
+  data: AdminDashboardResponse;
+  etag?: string;
+  savedAt: number;
 }
 
 function formatBrl(cents: number): string {
@@ -354,6 +367,7 @@ export function AdminDashboardClient({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<AdminDashboardResponse>({});
+  const [cacheSourceLabel, setCacheSourceLabel] = useState<string>("");
   const [refreshingTg, setRefreshingTg] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -374,14 +388,100 @@ export function AdminDashboardClient({
   >("active");
 
   const loadAll = useCallback(
-    async (silent = false) => {
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      const silent = Boolean(opts?.silent);
+      const force = Boolean(opts?.force);
+      const storageKey = `painefy_admin_dashboard_v1:${adminRole}`;
+
       if (!silent) setLoading(true);
       else setRefreshing(true);
+
+      let localCache: AdminClientCacheEntry | null = null;
       try {
-        const res = await fetch("/api/admin/workspaces", { cache: "no-store" });
+        if (typeof window !== "undefined") {
+          if (force) {
+            window.sessionStorage.removeItem(storageKey);
+          } else {
+            const raw = window.sessionStorage.getItem(storageKey);
+            if (raw) {
+              localCache = JSON.parse(raw) as AdminClientCacheEntry;
+            }
+          }
+        }
+      } catch {
+        localCache = null;
+      }
+
+      // 1. Se o cache local no navegador ainda está dentro do TTL (60s), evita request no banco/API
+      if (
+        !force &&
+        localCache &&
+        Date.now() - localCache.savedAt < ADMIN_CLIENT_CACHE_TTL_MS
+      ) {
+        setData(localCache.data);
+        const timeStr = new Date(localCache.savedAt).toLocaleTimeString("pt-BR");
+        setCacheSourceLabel(`Cache local · ${timeStr}`);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      try {
+        const headers: HeadersInit = {};
+        if (!force && localCache?.etag) {
+          headers["If-None-Match"] = localCache.etag;
+        }
+        const endpoint = force
+          ? "/api/admin/workspaces?force=1"
+          : "/api/admin/workspaces";
+        const res = await fetch(endpoint, {
+          headers,
+          cache: force ? "no-store" : "default",
+        });
+
+        // 2. HTTP 304 Not Modified: nada mudou no servidor, reutiliza o snapshot local sem custo de banco
+        if (res.status === 304 && localCache) {
+          const updated: AdminClientCacheEntry = {
+            ...localCache,
+            savedAt: Date.now(),
+          };
+          if (typeof window !== "undefined") {
+            try {
+              window.sessionStorage.setItem(storageKey, JSON.stringify(updated));
+            } catch {
+              // Ignora quota do sessionStorage
+            }
+          }
+          setData(localCache.data);
+          setCacheSourceLabel(
+            `Sem alterações (304) · ${new Date().toLocaleTimeString("pt-BR")}`
+          );
+          return;
+        }
+
         const json = (await res.json()) as AdminDashboardResponse & { error?: string };
         if (!res.ok) throw new Error(json.error || "Erro ao carregar painel admin.");
+
+        const etag = res.headers.get("etag") ?? undefined;
+        const entry: AdminClientCacheEntry = {
+          data: json,
+          etag,
+          savedAt: Date.now(),
+        };
+        if (typeof window !== "undefined") {
+          try {
+            window.sessionStorage.setItem(storageKey, JSON.stringify(entry));
+          } catch {
+            // Ignora quota do sessionStorage
+          }
+        }
         setData(json);
+        const tsLabel = new Date(
+          json.meta?.generatedAt ?? Date.now()
+        ).toLocaleTimeString("pt-BR");
+        setCacheSourceLabel(
+          json.meta?.cached ? `Cache servidor · ${tsLabel}` : `Atualizado · ${tsLabel}`
+        );
       } catch (err) {
         toast({
           type: "error",
@@ -393,7 +493,7 @@ export function AdminDashboardClient({
         setRefreshing(false);
       }
     },
-    [toast]
+    [adminRole, toast]
   );
 
   useEffect(() => {
@@ -421,7 +521,7 @@ export function AdminDashboardClient({
         type: "success",
         title: json.message || "Ação concluída",
       });
-      await loadAll(true);
+      await loadAll({ silent: true, force: true });
       return true;
     } catch (err) {
       toast({
@@ -455,6 +555,7 @@ export function AdminDashboardClient({
           ? `${json.failed} comunidade(s) falharam. Veja a aba Erros.`
           : "Todas as comunidades Telegram receberam o novo webhook.",
       });
+      await loadAll({ silent: true, force: true });
     } catch (err) {
       toast({
         type: "error",
@@ -625,7 +726,7 @@ export function AdminDashboardClient({
           className="w-full justify-start"
           loading={refreshing}
           leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadAll(true)}
+          onClick={() => void loadAll({ silent: true, force: true })}
         >
           Atualizar dados
         </Button>
@@ -639,6 +740,11 @@ export function AdminDashboardClient({
         >
           Webhooks Telegram (lote)
         </Button>
+        {cacheSourceLabel ? (
+          <p className="px-1 text-[11px] text-text-secondary">
+            {cacheSourceLabel} (TTL 60s)
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -679,7 +785,7 @@ export function AdminDashboardClient({
             size="sm"
             loading={refreshing}
             leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-            onClick={() => void loadAll(true)}
+            onClick={() => void loadAll({ silent: true, force: true })}
           >
             Atualizar dados
           </Button>
