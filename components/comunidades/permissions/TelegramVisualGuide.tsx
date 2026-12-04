@@ -56,6 +56,7 @@ export function TelegramVisualGuide({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const chatConnected = Boolean(selectedChat);
+  const isChannel = selectedChat?.chatType === "channel";
   const isAdmin = Boolean(selectedChat?.botAdmin.isAdmin);
   const adm = selectedChat?.botAdmin;
 
@@ -92,82 +93,140 @@ export function TelegramVisualGuide({
     },
   ];
 
-  const groupAdminChecks: TelegramCheckRow[] = [
-    {
-      key: "is_admin",
-      section: "group_admin",
-      exactLabel: "Promovido a Administrador no grupo",
-      description:
-        "Sem cargo de Administrador no grupo/supergrupo, o bot não pode alterar configurações, moderar ou gerenciar tópicos.",
-      painefyUsage: "Todas as ações administrativas no Telegram",
-      active: isAdmin,
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_change_info",
-      section: "group_admin",
-      exactLabel: "Alterar dados do grupo",
-      copyValue: "Alterar dados do grupo",
-      description:
-        "Permite alterar o título, descrição e detalhes gerais do grupo/canal.",
-      painefyUsage: "Editar Título/Descrição pelo painel e Montador IA / MCP",
-      active: Boolean(adm?.canChangeInfo),
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_delete_messages",
-      section: "group_admin",
-      exactLabel: "Apagar mensagens",
-      copyValue: "Apagar mensagens",
-      description: "Permite apagar mensagens enviadas por outros membros.",
-      painefyUsage: "Moderação pelo Inbox, Anti-spam, Anti-link e MCP",
-      active: Boolean(adm?.canDeleteMessages),
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_restrict_members",
-      section: "group_admin",
-      exactLabel: "Banir usuários",
-      copyValue: "Banir usuários",
-      description:
-        "Permite restringir (silenciar/captcha), remover ou banir membros do grupo.",
-      painefyUsage: "Captcha de entrada, Timeout, Kick e Ban pelo Inbox/MCP",
-      active: Boolean(adm?.canRestrictMembers),
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_invite_users",
-      section: "group_admin",
-      exactLabel: "Convidar usuários por link",
-      copyValue: "Convidar usuários por link",
-      description: "Permite gerar e gerenciar links de convite do grupo.",
-      painefyUsage: "Gestão de convites e permissões de entrada",
-      active: Boolean(adm?.canInviteUsers),
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_pin_messages",
-      section: "group_admin",
-      exactLabel: "Fixar mensagens",
-      copyValue: "Fixar mensagens",
-      description: "Permite fixar ou desafixar mensagens importantes no topo.",
-      painefyUsage: "Fixar regras e avisos via Montador IA / MCP",
-      active: Boolean(adm?.canPinMessages),
-      unverified: !chatConnected,
-    },
-    {
-      key: "can_manage_topics",
-      section: "group_admin",
-      exactLabel: "Gerenciar tópicos",
-      copyValue: "Gerenciar tópicos",
-      description:
-        "Permite criar, renomear, fechar e reabrir tópicos dentro de supergrupos com modo Fórum.",
-      painefyUsage: "Aba Tópicos & Comandos e Montador IA / MCP",
-      active: Boolean(adm?.canManageTopics),
-      optional: chatConnected ? !selectedChat?.isForum : true,
-      unverified: !chatConnected,
-    },
-  ];
+  const groupAdminChecks: TelegramCheckRow[] = isChannel
+    ? [
+        {
+          key: "is_admin",
+          section: "group_admin",
+          exactLabel: "Promovido a Administrador no canal",
+          description:
+            "Sem cargo de Administrador no canal, o bot não pode postar mensagens ou editar informações.",
+          painefyUsage: "Publicação no canal, Inbox e Montador IA",
+          active: isAdmin,
+        },
+        {
+          key: "can_change_info",
+          section: "group_admin",
+          exactLabel: "Alterar dados do canal (Change Channel Info)",
+          copyValue: "Change Channel Info",
+          description:
+            "Permite alterar título, descrição e foto do canal.",
+          painefyUsage: "Editar Título/Descrição pelo painel e Montador IA",
+          active: Boolean(adm?.canChangeInfo),
+        },
+        {
+          key: "can_post_messages",
+          section: "group_admin",
+          exactLabel: "Postar mensagens (Post Messages)",
+          copyValue: "Post Messages",
+          description: "Permite que o bot publique novas mensagens no canal.",
+          painefyUsage: "Enviar mensagens pelo Inbox, Fluxos e Montador IA",
+          active: Boolean(adm?.canPostMessages),
+        },
+        {
+          key: "can_edit_messages",
+          section: "group_admin",
+          exactLabel: "Editar mensagens de outros (Edit Messages of Others)",
+          copyValue: "Edit Messages of Others",
+          description: "Permite editar mensagens já publicadas no canal.",
+          painefyUsage: "Atualizações e correções em postagens do canal",
+          active: Boolean(adm?.canEditMessages),
+        },
+        {
+          key: "can_delete_messages",
+          section: "group_admin",
+          exactLabel: "Apagar mensagens de outros (Delete Messages of Others)",
+          copyValue: "Delete Messages of Others",
+          description: "Permite apagar mensagens do canal.",
+          painefyUsage: "Limpeza e remoção de mensagens pelo Inbox/MCP",
+          active: Boolean(adm?.canDeleteMessages),
+        },
+        {
+          key: "can_invite_users",
+          section: "group_admin",
+          exactLabel: "Adicionar inscritos (Add Subscribers)",
+          copyValue: "Add Subscribers",
+          description: "Permite convidar assinantes e gerar links de convite.",
+          painefyUsage: "Links de convite do canal",
+          active: Boolean(adm?.canInviteUsers),
+        },
+      ]
+    : [
+        {
+          key: "is_admin",
+          section: "group_admin",
+          exactLabel: "Promovido a Administrador no grupo",
+          description:
+            "Sem cargo de Administrador no grupo/supergrupo, o bot não pode alterar configurações, moderar ou gerenciar tópicos.",
+          painefyUsage: "Todas as ações administrativas no Telegram",
+          active: isAdmin,
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_change_info",
+          section: "group_admin",
+          exactLabel: "Alterar dados do grupo (Change Group Info)",
+          copyValue: "Alterar dados do grupo",
+          description:
+            "Permite alterar o título, descrição e detalhes gerais do grupo.",
+          painefyUsage: "Editar Título/Descrição pelo painel e Montador IA / MCP",
+          active: Boolean(adm?.canChangeInfo),
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_delete_messages",
+          section: "group_admin",
+          exactLabel: "Apagar mensagens (Delete Messages)",
+          copyValue: "Apagar mensagens",
+          description: "Permite apagar mensagens enviadas por outros membros.",
+          painefyUsage: "Moderação pelo Inbox, Anti-spam, Anti-link e MCP",
+          active: Boolean(adm?.canDeleteMessages),
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_restrict_members",
+          section: "group_admin",
+          exactLabel: "Banir usuários (Ban Users)",
+          copyValue: "Banir usuários",
+          description:
+            "Permite restringir (silenciar/captcha), remover ou banir membros do grupo.",
+          painefyUsage: "Captcha de entrada, Timeout, Kick e Ban pelo Inbox/MCP",
+          active: Boolean(adm?.canRestrictMembers),
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_invite_users",
+          section: "group_admin",
+          exactLabel: "Convidar usuários por link (Invite Users via Link)",
+          copyValue: "Convidar usuários por link",
+          description: "Permite gerar e gerenciar links de convite do grupo.",
+          painefyUsage: "Gestão de convites e permissões de entrada",
+          active: Boolean(adm?.canInviteUsers),
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_pin_messages",
+          section: "group_admin",
+          exactLabel: "Fixar mensagens (Pin Messages)",
+          copyValue: "Fixar mensagens",
+          description: "Permite fixar ou desafixar mensagens importantes no topo.",
+          painefyUsage: "Fixar regras e avisos via Montador IA / MCP",
+          active: Boolean(adm?.canPinMessages),
+          unverified: !chatConnected,
+        },
+        {
+          key: "can_manage_topics",
+          section: "group_admin",
+          exactLabel: "Gerenciar tópicos (Manage Topics)",
+          copyValue: "Gerenciar tópicos",
+          description:
+            "Permite criar, renomear, fechar e reabrir tópicos dentro de supergrupos com modo Fórum.",
+          painefyUsage: "Aba Tópicos & Comandos e Montador IA / MCP",
+          active: Boolean(adm?.canManageTopics),
+          optional: chatConnected ? !selectedChat?.isForum : true,
+          unverified: !chatConnected,
+        },
+      ];
 
   const allChecks = [...botFatherChecks, ...groupAdminChecks];
   const activeCount = allChecks.filter((c) => c.active).length;
@@ -352,11 +411,13 @@ export function TelegramVisualGuide({
 
         <div className="rounded-2xl border border-border-default bg-surface p-4 space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
-            2. No seu grupo do Telegram (Editar → Administradores)
+            {isChannel
+              ? "2. No seu canal do Telegram (Editar → Administradores)"
+              : "2. No seu grupo do Telegram (Editar → Administradores)"}
           </p>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-primary">
             <span className="rounded-full border border-border-default bg-primary px-2.5 py-1 font-medium">
-              Nome do grupo
+              {isChannel ? "Nome do canal" : "Nome do grupo"}
             </span>
             <ChevronRight className="h-3.5 w-3.5 text-text-secondary" />
             <span className="rounded-full border border-border-default bg-primary px-2.5 py-1 font-medium">
@@ -397,7 +458,7 @@ export function TelegramVisualGuide({
             {visibleAdmin.length > 0 && (
               <div className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
-                  Permissões de Administrador no Grupo{" "}
+                  {isChannel ? "Permissões de Administrador no Canal" : "Permissões de Administrador no Grupo"}{" "}
                   {selectedChat ? `(${selectedChat.title})` : ""}
                 </h3>
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#14151a]">
@@ -408,35 +469,52 @@ export function TelegramVisualGuide({
           </>
         )}
 
-        {/* Bloco Modo Fórum / Tópicos */}
-        <div className="rounded-xl border border-white/10 bg-[#14151a] p-4 space-y-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-[#2AABEE]" />
-              <span className="text-sm font-medium text-white">
-                Modo Fórum / Tópicos (para criar vários canais/assuntos dentro do grupo)
-              </span>
+        {/* Bloco Modo Fórum / Tópicos ou Canal de Transmissão */}
+        {isChannel ? (
+          <div className="rounded-xl border border-white/10 bg-[#14151a] p-4 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-[#2AABEE]" />
+                <span className="text-sm font-medium text-white">
+                  Canal de Transmissão (Channel) — tudo pronto no formato de canal
+                </span>
+              </div>
+              <Badge variant="success">Canal</Badge>
             </div>
-            <Badge
-              variant={
-                selectedChat?.isForum
-                  ? "success"
-                  : selectedChat
-                    ? "neutral"
-                    : "warning"
-              }
-            >
-              {selectedChat
-                ? selectedChat.isForum
-                  ? "Tópicos ativados"
-                  : "Grupo simples (sem tópicos)"
-                : "Aguardando grupo"}
-            </Badge>
+            <p className="text-neutral-400 leading-relaxed">
+              Canais do Telegram não possuem opções de <strong className="text-neutral-200">Banir usuários</strong>, <strong className="text-neutral-200">Fixar mensagens</strong> separado nem <strong className="text-neutral-200">Tópicos</strong>. Todas as permissões válidas para Canal estão listadas acima.
+            </p>
           </div>
-          <p className="text-neutral-400 leading-relaxed">
-            Diferente do Discord, bots do Telegram <strong>não podem</strong> ligar o modo Fórum nem criar um grupo novo do zero pela API. Se você quiser criar e organizar tópicos separados pelo Painefy/MCP (como #regras, #suporte, #ofertas), abra o grupo no Telegram → <strong className="text-neutral-200">Editar (lápis) → Tópicos → Ativar</strong>.
-          </p>
-        </div>
+        ) : (
+          <div className="rounded-xl border border-white/10 bg-[#14151a] p-4 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-[#2AABEE]" />
+                <span className="text-sm font-medium text-white">
+                  Modo Fórum / Tópicos (para criar vários canais/assuntos dentro do grupo)
+                </span>
+              </div>
+              <Badge
+                variant={
+                  selectedChat?.isForum
+                    ? "success"
+                    : selectedChat
+                      ? "neutral"
+                      : "warning"
+                }
+              >
+                {selectedChat
+                  ? selectedChat.isForum
+                    ? "Tópicos ativados"
+                    : "Grupo simples (sem tópicos)"
+                  : "Aguardando grupo"}
+              </Badge>
+            </div>
+            <p className="text-neutral-400 leading-relaxed">
+              Diferente do Discord, bots do Telegram <strong>não podem</strong> ligar o modo Fórum nem criar um grupo novo do zero pela API. Se você quiser criar e organizar tópicos separados pelo Painefy/MCP (como #regras, #suporte, #ofertas), abra o grupo no Telegram → <strong className="text-neutral-200">Editar (lápis) → Tópicos → Ativar</strong>.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Limitações nativas do Telegram + Botão Re-verificar */}

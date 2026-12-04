@@ -645,9 +645,11 @@ export function TelegramPermissionsClient({
                   }
                 >
                   {activeChat
-                    ? activeChat.isForum
-                      ? "Supergrupo · Tópicos ON"
-                      : `${activeChat.chatType} · Sem tópicos`
+                    ? activeChat.chatType === "channel"
+                      ? "Canal de transmissão"
+                      : activeChat.isForum
+                        ? "Supergrupo · Tópicos ON"
+                        : `${activeChat.chatType} · Sem tópicos`
                     : "Nenhum grupo detectado"}
                 </Badge>
               </div>

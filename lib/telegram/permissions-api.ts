@@ -345,13 +345,42 @@ export async function runFullTelegramPermissionsDiagnosis(
     });
   } else {
     const missingAdminRights: string[] = [];
-    if (!activeChat.botAdmin.canChangeInfo) missingAdminRights.push("Alterar dados do grupo");
-    if (!activeChat.botAdmin.canDeleteMessages) missingAdminRights.push("Apagar mensagens");
-    if (!activeChat.botAdmin.canRestrictMembers) missingAdminRights.push("Banir usuários");
-    if (!activeChat.botAdmin.canInviteUsers) missingAdminRights.push("Convidar usuários por link");
-    if (!activeChat.botAdmin.canPinMessages) missingAdminRights.push("Fixar mensagens");
-    if (activeChat.isForum && !activeChat.botAdmin.canManageTopics) {
-      missingAdminRights.push("Gerenciar tópicos");
+
+    if (activeChat.chatType === "channel") {
+      if (!activeChat.botAdmin.canChangeInfo) {
+        missingAdminRights.push("Alterar dados do canal (Change Channel Info)");
+      }
+      if (!activeChat.botAdmin.canPostMessages) {
+        missingAdminRights.push("Postar mensagens (Post Messages)");
+      }
+      if (!activeChat.botAdmin.canEditMessages) {
+        missingAdminRights.push("Editar mensagens de outros (Edit Messages)");
+      }
+      if (!activeChat.botAdmin.canDeleteMessages) {
+        missingAdminRights.push("Apagar mensagens de outros (Delete Messages)");
+      }
+      if (!activeChat.botAdmin.canInviteUsers) {
+        missingAdminRights.push("Adicionar inscritos (Add Subscribers)");
+      }
+    } else {
+      if (!activeChat.botAdmin.canChangeInfo) {
+        missingAdminRights.push("Alterar dados do grupo");
+      }
+      if (!activeChat.botAdmin.canDeleteMessages) {
+        missingAdminRights.push("Apagar mensagens");
+      }
+      if (!activeChat.botAdmin.canRestrictMembers) {
+        missingAdminRights.push("Banir usuários");
+      }
+      if (!activeChat.botAdmin.canInviteUsers) {
+        missingAdminRights.push("Convidar usuários por link");
+      }
+      if (!activeChat.botAdmin.canPinMessages) {
+        missingAdminRights.push("Fixar mensagens");
+      }
+      if (activeChat.isForum && !activeChat.botAdmin.canManageTopics) {
+        missingAdminRights.push("Gerenciar tópicos");
+      }
     }
 
     if (missingAdminRights.length > 0) {
@@ -359,11 +388,16 @@ export async function runFullTelegramPermissionsDiagnosis(
         code: "bot_missing_rights",
         title: `Permissões de administrador pendentes em "${activeChat.title}"`,
         description: `Faltam as permissões: ${missingAdminRights.join(", ")}.`,
-        affectedFeatures: ["Montador IA", "Tópicos", "Moderação", "Anti-spam"],
+        affectedFeatures:
+          activeChat.chatType === "channel"
+            ? ["Publicação no canal", "Inbox", "Montador IA"]
+            : ["Montador IA", "Tópicos", "Moderação", "Anti-spam"],
         severity: "warning",
         status: "issue",
         recommendedFix:
-          "No Telegram: toque no nome do grupo → Editar → Administradores → toque no bot e ative as chaves pendentes.",
+          activeChat.chatType === "channel"
+            ? "No Telegram: abra o canal → Editar → Administradores → toque no bot e ative as chaves pendentes."
+            : "No Telegram: toque no nome do grupo → Editar → Administradores → toque no bot e ative as chaves pendentes.",
       });
     }
 
