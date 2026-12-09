@@ -4,7 +4,9 @@ import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PermissionFlagsBits, type Client, type Guild } from "discord.js";
 import type { ManagedDiscordBotPool } from "./bot-manager.js";
+import { WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
+import { logWorker } from "./logger.js";
 
 export interface HealthIssueRecord {
   code: string;
@@ -661,15 +663,21 @@ export function startWorkerHealthMonitor(
   void writeHeartbeat(admin, pool);
   void runPeriodicHealthAudit(admin, pool);
 
-  // Heartbeat a cada 30 segundos
-  setInterval(() => {
+  // Heartbeat adaptativo em intervalo enxuto (120s)
+  const hbTimer = setInterval(() => {
     void writeHeartbeat(admin, pool);
-  }, 30_000);
+  }, WORKER_POLL_INTERVALS.heartbeatMs);
+  hbTimer.unref?.();
 
-  // Auditoria de saúde a cada 5 minutos
-  setInterval(() => {
+  // Auditoria de saúde a cada 15 minutos
+  const auditTimer = setInterval(() => {
     void runPeriodicHealthAudit(admin, pool);
-  }, 5 * 60_000);
+  }, WORKER_POLL_INTERVALS.healthAuditMs);
+  auditTimer.unref?.();
 
-  console.log("[Worker] Monitor multi-bot de heartbeat (30s) e saúde (5m) ativo.");
+  logWorker(
+    "info",
+    "Worker",
+    `Monitor multi-bot de heartbeat (${WORKER_POLL_INTERVALS.heartbeatMs / 1000}s) e saúde (${WORKER_POLL_INTERVALS.healthAuditMs / 60_000}m) ativo.`
+  );
 }

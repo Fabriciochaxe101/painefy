@@ -1,4 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { WORKER_POLL_INTERVALS } from "./consumption.js";
+import { logWorker } from "./logger.js";
 
 async function runWorkspaceRetentionSweep(admin: SupabaseClient) {
   const { data: workspaces } = await admin
@@ -84,8 +86,10 @@ async function runWorkspaceRetentionSweep(admin: SupabaseClient) {
         target_type: "messages",
         metadata: { retention_days: days, deleted_messages: totalPurged },
       });
-      console.log(
-        `[Retention] Workspace ${wsId}: ${totalPurged} mensagens vencidas removidas (> ${days} dias).`
+      logWorker(
+        "info",
+        "Retention",
+        `Workspace ${wsId}: ${totalPurged} mensagens vencidas removidas (> ${days} dias).`
       );
     }
   }
@@ -138,10 +142,14 @@ export function startDailyRetentionJob(admin: SupabaseClient) {
     });
   };
 
-  // Executa 1 min após subir e repete a cada 24h (mensagens) e 15 min (PII/sessões de fluxo)
-  setTimeout(runSafe, 60_000);
-  setInterval(runSafe, 24 * 60 * 60 * 1000);
+  // Executa 1 min após subir e repete a cada 24h (mensagens) e 60 min (PII/sessões de fluxo)
+  const retentionStart = setTimeout(runSafe, 60_000);
+  retentionStart.unref?.();
+  const retentionLoop = setInterval(runSafe, 24 * 60 * 60 * 1000);
+  retentionLoop.unref?.();
 
-  setTimeout(runFlowPurgeSafe, 30_000);
-  setInterval(runFlowPurgeSafe, 15 * 60 * 1000);
+  const flowPurgeStart = setTimeout(runFlowPurgeSafe, 30_000);
+  flowPurgeStart.unref?.();
+  const flowPurgeLoop = setInterval(runFlowPurgeSafe, WORKER_POLL_INTERVALS.flowPurgeMs);
+  flowPurgeLoop.unref?.();
 }

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
 import { emitEvent } from "./events.js";
 import { reportWorkerError } from "./sentry.js";
@@ -278,10 +279,13 @@ async function processTelegramOutboxItem(
 /**
  * Aciona imediatamente a rota interna /api/internal/outbox/drain quando configurada.
  */
-export async function triggerTelegramOutboxDrain(): Promise<boolean> {
+export async function triggerTelegramOutboxDrain(): Promise<{
+  ok: boolean;
+  hadWork: boolean;
+}> {
   const appBase = process.env.APP_BASE_URL?.trim()?.replace(/\/+$/, "");
   const cronSecret = process.env.CRON_SECRET?.trim();
-  if (!appBase || !cronSecret) return false;
+  if (!appBase || !cronSecret) return { ok: false, hadWork: false };
 
   try {
     const res = await fetch(`${appBase}/api/internal/outbox/drain`, {
@@ -289,34 +293,53 @@ export async function triggerTelegramOutboxDrain(): Promise<boolean> {
       headers: { Authorization: `Bearer ${cronSecret}` },
       signal: AbortSignal.timeout(15_000),
     });
-    return res.ok;
+    if (!res.ok) return { ok: false, hadWork: false };
+    const json = (await res.json().catch(() => null)) as {
+      processed?: number;
+      failed?: number;
+    } | null;
+    const hadWork =
+      ((json?.processed ?? 0) + (json?.failed ?? 0)) > 0;
+    return { ok: true, hadWork };
   } catch {
-    return false;
+    return { ok: false, hadWork: false };
   }
 }
 
-async function flushTelegramOutbox(admin: SupabaseClient): Promise<void> {
-  // Caminho principal: chama POST /api/internal/outbox/drain a cada 10s com CRON_SECRET
+async function flushTelegramOutbox(admin: SupabaseClient): Promise<boolean> {
+  // Caminho principal: chama POST /api/internal/outbox/drain com CRON_SECRET
   const drainedViaHttp = await triggerTelegramOutboxDrain();
-  if (drainedViaHttp) return;
+  if (drainedViaHttp.ok) return drainedViaHttp.hadWork;
 
   // Fallback local se APP_BASE_URL/CRON_SECRET não estiverem setados e BOT_TOKENS_ENCRYPTION_KEY existir
   const encryptionKey = process.env.BOT_TOKENS_ENCRYPTION_KEY?.trim();
-  if (!encryptionKey) return;
+  if (!encryptionKey) return false;
 
   const { data: pending } = await admin.rpc("claim_outbox_items", {
     p_platform: "telegram",
     p_limit: 20,
   });
 
-  for (const row of (pending ?? []) as unknown as TelegramOutboxRow[]) {
+  const rows = (pending ?? []) as unknown as TelegramOutboxRow[];
+  for (const row of rows) {
     await processTelegramOutboxItem(admin, row, encryptionKey);
   }
+  return rows.length > 0;
 }
 
 export function startTelegramOutboxProcessor(admin: SupabaseClient): void {
-  void flushTelegramOutbox(admin);
-  setInterval(() => {
-    void flushTelegramOutbox(admin);
-  }, 10_000);
+  const scheduleNext = async () => {
+    const hadWork = await flushTelegramOutbox(admin);
+    const delayMs = computeAdaptivePollDelayMs(
+      hadWork,
+      WORKER_POLL_INTERVALS.telegramOutboxActiveMs,
+      WORKER_POLL_INTERVALS.telegramOutboxIdleMs
+    );
+    const timer = setTimeout(() => {
+      void scheduleNext();
+    }, delayMs);
+    timer.unref?.();
+  };
+
+  void scheduleNext();
 }

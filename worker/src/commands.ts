@@ -284,7 +284,8 @@ export async function syncGuildSlashCommands(
   client: Client,
   queue: CommunityTaskQueue,
   guildId: string,
-  botToken?: string | null
+  botToken?: string | null,
+  options?: { forceRefresh?: boolean }
 ): Promise<void> {
   if (!client.user) return;
   const guild = client.guilds.cache.get(guildId);
@@ -299,7 +300,9 @@ export async function syncGuildSlashCommands(
 
   if (!community) return;
 
-  invalidateCommandsCache(community.id);
+  if (options?.forceRefresh) {
+    invalidateCommandsCache(community.id);
+  }
   const [commands, { data: flowTriggers }] = await Promise.all([
     getEnabledDiscordCommands(admin, community.id),
     admin

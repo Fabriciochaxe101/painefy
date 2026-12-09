@@ -48,6 +48,12 @@ import {
 } from "./server-builder.js";
 import { startTelegramOutboxProcessor } from "./telegram-outbox.js";
 import { startWebhookDispatcher } from "./webhooks.js";
+import {
+  GatewayEventCounterBuffer,
+  shouldTriggerReconcileFromCommunityEvent,
+  WORKER_POLL_INTERVALS,
+} from "./consumption.js";
+import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 
 const envSchema = z.object({
   DISCORD_BOT_TOKEN: z.string().optional(),
@@ -252,11 +258,24 @@ async function syncGuildInSupabase(
   }
 }
 
+const gatewayCounterBuffer = new GatewayEventCounterBuffer();
+
 function recordGatewayEventCounter(communityId: string) {
-  void admin.rpc("increment_bot_health_counter", {
-    p_community_id: communityId,
-    p_events_delta: 1,
-  });
+  gatewayCounterBuffer.increment(communityId, 1);
+}
+
+async function flushGatewayEventCounters(): Promise<void> {
+  const pending = gatewayCounterBuffer.drain();
+  if (pending.length === 0) return;
+
+  await Promise.allSettled(
+    pending.map((item) =>
+      admin.rpc("increment_bot_health_counter", {
+        p_community_id: item.communityId,
+        p_events_delta: item.delta,
+      })
+    )
+  );
 }
 
 function bindClientEventHandlers(
@@ -649,28 +668,57 @@ async function flushPendingOutbox() {
   }
 }
 
+let reconcileDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleReconcile(delayMs = 1_500) {
+  if (reconcileDebounceTimer) {
+    clearTimeout(reconcileDebounceTimer);
+  }
+  reconcileDebounceTimer = setTimeout(() => {
+    reconcileDebounceTimer = null;
+    void botPool.reconcile();
+  }, delayMs);
+  reconcileDebounceTimer.unref?.();
+}
+
 async function bootstrap() {
   await botPool.reconcile();
 
-  // Escuta alterações em communities e community_secrets para ligar/atualizar/remover bots próprios em tempo real
+  // Escuta alterações em communities e community_secrets para ligar/atualizar/remover bots próprios em tempo real,
+  // ignorando updates apenas de telemetria (last_health_check_at / last_event_at) para evitar loop Realtime CDC.
   admin
     .channel("discord-worker-bots-sync")
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "communities" },
-      () => {
-        void botPool.reconcile();
+      (payload) => {
+        const shouldReconcile = shouldTriggerReconcileFromCommunityEvent({
+          eventType: payload.eventType,
+          newRow: (payload.new as Record<string, unknown> | null) ?? null,
+          oldRow: (payload.old as Record<string, unknown> | null) ?? null,
+          previousSignatures: botPool.getRoutingSignatures(),
+        });
+        if (shouldReconcile) {
+          scheduleReconcile();
+        }
       }
     )
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "community_secrets" },
       () => {
-        void botPool.reconcile();
+        scheduleReconcile();
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime multi-bot sync: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime multi-bot sync: ${status}`,
+          undefined,
+          `rt_bots_${status}`
+        );
+      }
     });
 
   // Escuta novos itens na fila outbox via Supabase Realtime
@@ -689,7 +737,15 @@ async function bootstrap() {
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime outbox: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime outbox: ${status}`,
+          undefined,
+          `rt_outbox_${status}`
+        );
+      }
     });
 
   // Escuta alterações na tabela commands para invalidar cache e atualizar Slash Commands usando o bot correto
@@ -719,37 +775,56 @@ async function bootstrap() {
             client,
             queue,
             meta.external_id,
-            token
+            token,
+            { forceRefresh: true }
           );
         }
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime commands: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime commands: ${status}`,
+          undefined,
+          `rt_commands_${status}`
+        );
+      }
     });
 
   await flushPendingOutbox();
 
-  setInterval(() => {
+  const gatewayCounterTimer = setInterval(() => {
+    void flushGatewayEventCounters();
+  }, WORKER_POLL_INTERVALS.gatewayCounterFlushMs);
+  gatewayCounterTimer.unref?.();
+
+  const reconcileTimer = setInterval(() => {
     void botPool.reconcile();
-  }, 30_000);
+  }, WORKER_POLL_INTERVALS.reconcileMs);
+  reconcileTimer.unref?.();
 
-  setInterval(() => {
+  const outboxTimer = setInterval(() => {
     void flushPendingOutbox();
-  }, 15_000);
+  }, WORKER_POLL_INTERVALS.discordOutboxMs);
+  outboxTimer.unref?.();
 
-  setInterval(() => {
+  const slashSyncTimer = setInterval(() => {
     for (const snap of botPool.getSessionsSnapshot()) {
       for (const commId of snap.communityIds) {
         const c = botPool.getClientForCommunity(commId);
         const token = botPool.getTokenForCommunity(commId);
         const meta = botPool.getCommunityMeta(commId);
         if (c?.isReady() && meta) {
-          void syncGuildSlashCommands(admin, c, queue, meta.external_id, token);
+          void syncGuildSlashCommands(admin, c, queue, meta.external_id, token, {
+            forceRefresh: false,
+          });
         }
       }
     }
-  }, 60_000);
+  }, WORKER_POLL_INTERVALS.slashCommandsMs);
+  slashSyncTimer.unref?.();
 
   startWebhookDispatcher(admin);
   startAutomationEngine(admin, (cid) => botPool.getClientForCommunity(cid), queue);
@@ -765,8 +840,9 @@ async function bootstrap() {
 }
 
 async function shutdown() {
-  console.log("[Worker] Encerrando worker Multi-Bot Discord...");
+  logWorker("info", "Worker", "Encerrando worker Multi-Bot Discord...");
   try {
+    await flushGatewayEventCounters();
     await botPool.shutdownAll();
     await admin
       .from("worker_heartbeats")

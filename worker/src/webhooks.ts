@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
+import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import { validateSafeWebhookUrl } from "./ssrf.js";
 
 interface EventRow {
@@ -286,7 +288,8 @@ async function scheduleRetryOrFail(
 
 async function scanPendingDeliveriesAndRecentEvents(
   admin: SupabaseClient
-): Promise<void> {
+): Promise<boolean> {
+  let hadWork = false;
   try {
     // 1. Varredura de segurança para eventos dos últimos 2 minutos ainda sem delivery
     const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
@@ -298,6 +301,7 @@ async function scanPendingDeliveriesAndRecentEvents(
       .limit(50);
 
     for (const ev of (recentEvents ?? []) as EventRow[]) {
+      hadWork = true;
       await enqueueDeliveriesForEvent(admin, ev);
     }
 
@@ -332,6 +336,7 @@ async function scanPendingDeliveriesAndRecentEvents(
       const ev = Array.isArray(evRaw) ? evRaw[0] : evRaw;
       if (!ep || !ev) continue;
 
+      hadWork = true;
       await deliverWebhook(
         admin,
         {
@@ -347,8 +352,15 @@ async function scanPendingDeliveriesAndRecentEvents(
       );
     }
   } catch (err) {
-    console.warn("[Worker Webhooks] Erro na varredura periódica:", err);
+    logWorker(
+      "warn",
+      "Worker Webhooks",
+      "Erro na varredura periódica",
+      { error: err instanceof Error ? err.message : String(err) },
+      "webhook_scan_error"
+    );
   }
+  return hadWork;
 }
 
 export function startWebhookDispatcher(admin: SupabaseClient): void {
@@ -367,11 +379,29 @@ export function startWebhookDispatcher(admin: SupabaseClient): void {
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime events: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime events: ${status}`,
+          undefined,
+          `rt_events_${status}`
+        );
+      }
     });
 
-  void scanPendingDeliveriesAndRecentEvents(admin);
-  setInterval(() => {
-    void scanPendingDeliveriesAndRecentEvents(admin);
-  }, 15000);
+  const scheduleNext = async () => {
+    const hadWork = await scanPendingDeliveriesAndRecentEvents(admin);
+    const delayMs = computeAdaptivePollDelayMs(
+      hadWork,
+      WORKER_POLL_INTERVALS.webhooksActiveMs,
+      WORKER_POLL_INTERVALS.webhooksIdleMs
+    );
+    const timer = setTimeout(() => {
+      void scheduleNext();
+    }, delayMs);
+    timer.unref?.();
+  };
+
+  void scheduleNext();
 }

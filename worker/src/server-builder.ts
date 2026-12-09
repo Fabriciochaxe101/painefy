@@ -12,8 +12,10 @@ import {
   type TextBasedChannel,
   type VoiceState,
 } from "discord.js";
+import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption.js";
 import { invalidateCommandsCache, syncGuildSlashCommands } from "./commands.js";
 import { emitEvent } from "./events.js";
+import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import type { CommunityTaskQueue } from "./queue.js";
 import { reportWorkerError } from "./sentry.js";
 
@@ -1012,7 +1014,7 @@ async function scanPendingServerBuilderRuns(
   admin: SupabaseClient,
   getClientForCommunity: (communityId: string) => Client | null,
   queue: CommunityTaskQueue
-): Promise<void> {
+): Promise<boolean> {
   const { data: pending } = await admin
     .from("blueprint_runs")
     .select("id, status, community_id")
@@ -1021,17 +1023,20 @@ async function scanPendingServerBuilderRuns(
     .order("created_at", { ascending: true })
     .limit(5);
 
+  let hadWork = false;
   for (const r of pending ?? []) {
     const client = r.community_id
       ? getClientForCommunity(r.community_id as string)
       : null;
     if (!client || !client.isReady()) continue;
+    hadWork = true;
     if (r.status === "pendente") {
       await applyRun(admin, client, queue, r.id as string);
     } else if (r.status === "desfazendo") {
       await undoRun(admin, client, queue, r.id as string);
     }
   }
+  return hadWork;
 }
 
 export async function handleTempVoiceStateUpdate(
@@ -1107,8 +1112,6 @@ export function startServerBuilderExecutor(
   getClientForCommunity: (communityId: string) => Client | null,
   queue: CommunityTaskQueue
 ): void {
-  void scanPendingServerBuilderRuns(admin, getClientForCommunity, queue);
-
   admin
     .channel("discord-worker-server-builder")
     .on(
@@ -1138,10 +1141,33 @@ export function startServerBuilderExecutor(
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime blueprint_runs: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime blueprint_runs: ${status}`,
+          undefined,
+          `rt_blueprint_${status}`
+        );
+      }
     });
 
-  setInterval(() => {
-    void scanPendingServerBuilderRuns(admin, getClientForCommunity, queue);
-  }, 10000);
+  const scheduleNext = async () => {
+    const hadWork = await scanPendingServerBuilderRuns(
+      admin,
+      getClientForCommunity,
+      queue
+    );
+    const delayMs = computeAdaptivePollDelayMs(
+      hadWork,
+      WORKER_POLL_INTERVALS.serverBuilderActiveMs,
+      WORKER_POLL_INTERVALS.serverBuilderIdleMs
+    );
+    const timer = setTimeout(() => {
+      void scheduleNext();
+    }, delayMs);
+    timer.unref?.();
+  };
+
+  void scheduleNext();
 }

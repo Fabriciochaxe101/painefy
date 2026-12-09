@@ -17,6 +17,7 @@ import {
 import { formatDiscordError } from "./errors.js";
 import { emitEvent } from "./events.js";
 import { maybeHandleDiscordKeywordFlow } from "./flows.js";
+import { logWorker } from "./logger.js";
 import { normalizeMessageAuthor, upsertDiscordIdentity } from "./members.js";
 import type { CommunityTaskQueue } from "./queue.js";
 
@@ -114,8 +115,12 @@ export async function handleDiscordMessageCreate(
     .maybeSingle();
 
   if (!community) {
-    console.warn(
-      `[Worker] Aviso: servidor "${message.guild.name}" (${message.guild.id}) não cadastrado em communities.`
+    logWorker(
+      "warn",
+      "Worker",
+      `Servidor "${message.guild.name}" (${message.guild.id}) não cadastrado em communities.`,
+      undefined,
+      `unreg_guild_${message.guild.id}`
     );
     return;
   }

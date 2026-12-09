@@ -7,7 +7,9 @@ import {
   type Guild,
   type User,
 } from "discord.js";
+import { WORKER_POLL_INTERVALS } from "./consumption.js";
 import { emitEvent } from "./events.js";
+import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import type { CommunityTaskQueue } from "./queue.js";
 import { validateSafeWebhookUrl } from "./ssrf.js";
 import { triggerTelegramOutboxDrain } from "./telegram-outbox.js";
@@ -489,10 +491,19 @@ export function startAutomationEngine(
       }
     )
     .subscribe((status) => {
-      console.log(`[Worker] Supabase Realtime automations: ${status}`);
+      if (shouldEmitRealtimeStatusLog(status)) {
+        logWorker(
+          status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
+          "Worker",
+          `Supabase Realtime automations: ${status}`,
+          undefined,
+          `rt_automations_${status}`
+        );
+      }
     });
 
-  setInterval(() => {
+  const timer = setInterval(() => {
     void expirePendingTelegramCaptchas(admin);
-  }, 30000);
+  }, WORKER_POLL_INTERVALS.telegramCaptchasMs);
+  timer.unref?.();
 }

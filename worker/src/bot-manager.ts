@@ -6,6 +6,11 @@ import {
   type Guild,
 } from "discord.js";
 import { decryptWorkerSecret } from "./crypto.js";
+import {
+  seedCommunityRoutingSignatures,
+  WORKER_POLL_INTERVALS,
+} from "./consumption.js";
+import { logWorker } from "./logger.js";
 import { reportWorkerError } from "./sentry.js";
 import {
   computeBackoffDelayMs,
@@ -104,7 +109,12 @@ export class ManagedDiscordBotPool {
   private readonly communityToBotKey = new Map<string, string>();
   private readonly communityToToken = new Map<string, string>();
   private readonly communityMeta = new Map<string, ManagedCommunityEntry>();
+  private readonly routingSignatures = new Map<string, string>();
   private reconciling = false;
+
+  getRoutingSignatures(): Map<string, string> {
+    return this.routingSignatures;
+  }
 
   constructor(params: {
     admin: SupabaseClient;
@@ -210,7 +220,7 @@ export class ManagedDiscordBotPool {
       const { data, error } = await this.admin.rpc("acquire_worker_lease", {
         p_lock_name: `discord-bot:${botKey}`,
         p_instance_id: this.instanceId,
-        p_ttl_seconds: 60,
+        p_ttl_seconds: WORKER_POLL_INTERVALS.lockTtlSeconds,
       });
       if (error) return true;
       return Boolean(data);
@@ -316,6 +326,19 @@ export class ManagedDiscordBotPool {
           }
         }
       }
+
+      seedCommunityRoutingSignatures(
+        this.routingSignatures,
+        commList.map((c) => ({
+          id: c.id,
+          platform: "discord",
+          workspace_id: c.workspace_id,
+          external_id: c.external_id,
+          discord_bot_mode: c.discord_bot_mode,
+          bot_application_id: c.bot_application_id,
+          bot_token_encrypted: secretMap.get(c.id) ?? "",
+        }))
+      );
 
       const desiredBots = new Map<
         string,
@@ -498,8 +521,12 @@ export class ManagedDiscordBotPool {
       session.lastErrorCode = null;
       session.lastErrorMessage = null;
 
-      console.log(
-        `[Worker] Bot (${session.mode}:${session.botKey}) conectado como ${readyClient.user.tag} em ${readyClient.guilds.cache.size} servidor(es)`
+      logWorker(
+        "info",
+        "Worker",
+        `Bot (${session.mode}:${session.botKey}) conectado como ${readyClient.user.tag} em ${readyClient.guilds.cache.size} servidor(es)`,
+        undefined,
+        `ready_${session.botKey}`
       );
 
       for (const commId of session.communityIds) {
@@ -588,9 +615,12 @@ export class ManagedDiscordBotPool {
       if (session.destroyed) return;
       const summary = sanitizeWorkerErrorSummary(err);
       session.lastErrorMessage = summary;
-      console.warn(
-        `[Worker] Erro Gateway (${session.mode}:${session.botKey}):`,
-        summary
+      logWorker(
+        "warn",
+        "Worker",
+        `Erro Gateway (${session.mode}:${session.botKey}): ${summary}`,
+        undefined,
+        `gw_err_${session.botKey}`
       );
       if (isAuthFailureError(err)) {
         session.authFatal = true;

@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { ROUTES } from "@/lib/routes";
+import { hasSupabaseAuthCookie } from "./auth-cookie";
 
 const PUBLIC_EXACT_PATHS = new Set<string>([
   ROUTES.home,
@@ -46,6 +47,19 @@ export async function updateSession(request: NextRequest) {
     if (!isPublicPath(pathname)) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = ROUTES.login;
+      return NextResponse.redirect(loginUrl);
+    }
+    return supabaseResponse;
+  }
+
+  // Fast-path sem consulta ao Supabase Auth quando não existe cookie de sessão (`sb-*`).
+  // Evita chamadas redundantes ao Auth em webhooks, crons, healthchecks, bots e visitantes públicos.
+  if (!hasSupabaseAuthCookie(request.cookies.getAll())) {
+    if (!isPublicPath(pathname)) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = ROUTES.login;
+      const originalTarget = `${pathname}${request.nextUrl.search}`;
+      loginUrl.searchParams.set("redirectTo", originalTarget);
       return NextResponse.redirect(loginUrl);
     }
     return supabaseResponse;
