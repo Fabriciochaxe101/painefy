@@ -60,12 +60,23 @@ export async function GET() {
 
   const invoiceList = invoices ?? [];
   const pendingInvoice =
-    invoiceList.find((inv) => inv.status === "pending") ?? null;
+    invoiceList.find(
+      (inv) =>
+        inv.status === "pending" &&
+        (inv.invoice_kind ?? "subscription") === "subscription"
+    ) ?? null;
+  const pendingOverageInvoice =
+    invoiceList.find(
+      (inv) =>
+        (inv.status === "pending" || inv.status === "overdue") &&
+        inv.invoice_kind === "overage"
+    ) ?? null;
 
   return NextResponse.json({
     ...summary,
     invoices: invoiceList,
     pendingInvoice,
+    pendingOverageInvoice,
     canManage: ctx.role === "owner" || ctx.role === "admin",
     checkoutEnabled: isSaasCheckoutEnabled(),
     billingMode: getSaasBillingMode(),
@@ -92,6 +103,16 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json().catch(() => null);
+  if (body && typeof body === "object" && "action" in body && body.action === "subscribe" && "plan" in body && body.plan === "enterprise") {
+    return NextResponse.json(
+      {
+        error:
+          "A contratação do plano Enterprise ocorre por orçamento e aprovação administrativa. Use o fluxo 'Falar com vendas'.",
+      },
+      { status: 400 }
+    );
+  }
+
   const parsed = actionSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -157,6 +178,7 @@ export async function POST(request: Request) {
         .from("saas_invoices")
         .update({ status: "canceled" })
         .eq("workspace_id", ctx.workspace.id)
+        .eq("invoice_kind", "subscription")
         .eq("status", "pending"),
       !hasPaidPeriod
         ? admin
@@ -224,6 +246,7 @@ export async function POST(request: Request) {
       .from("saas_invoices")
       .update({ status: "canceled" })
       .eq("workspace_id", ctx.workspace.id)
+      .eq("invoice_kind", "subscription")
       .eq("status", "pending");
 
     const charge = await provider.createSubscriptionCharge({
@@ -406,7 +429,16 @@ export async function DELETE(request: Request) {
       .from("saas_invoices")
       .update({ status: "canceled" })
       .eq("workspace_id", ctx.workspace.id)
+      .eq("invoice_kind", "subscription")
       .eq("status", "pending"),
+    admin
+      .from("workspace_overage_settings")
+      .update({
+        auto_overage_enabled: false,
+        renew_extra_capacity: false,
+        updated_at: nowIso,
+      })
+      .eq("workspace_id", ctx.workspace.id),
     admin
       .from("workspace_subscriptions")
       .update({

@@ -1,8 +1,28 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { PLANS, type PlanDefinition, type PlanId } from "@/lib/plans";
-import { sendTransactionalEmail } from "@/lib/email/resend";
-import { dispatchWorkspaceNotification } from "@/lib/notifications/server";
-import { ROUTES } from "@/lib/routes";
+import {
+  BILLING_PRICING_VERSION,
+  PLANS,
+  type PlanDefinition,
+  type PlanId,
+} from "../plans.ts";
+import {
+  calculateEffectiveLimits,
+  clampGraceDays,
+  evaluateThreeChoices,
+  getThresholdAlertLevel,
+  resolveOverageFinancialState,
+  resolvePlanWithContract,
+  resolveSubscriptionAccessState,
+  type EffectiveWorkspaceLimits,
+  type EnterpriseContractRow,
+  type FinancialState,
+  type SubscriptionAccessState,
+  type ThreeChoicesEvaluation,
+  type WorkspaceOverageSettingsRow,
+} from "./overages.ts";
+import { sendTransactionalEmail } from "../email/resend.ts";
+import { dispatchWorkspaceNotification } from "../notifications/server.ts";
+import { ROUTES } from "../routes.ts";
 import {
   getActiveSaasBillingProviderName,
   getSaasBillingMode,
@@ -10,13 +30,13 @@ import {
   resolveEffectiveSubscriptionState,
   type SaasSubscriptionStatus,
   type WorkspaceSubscriptionRow,
-} from "@/lib/billing/logic";
+} from "./logic.ts";
 import {
   digitsOnly,
   getSyncPayAccessToken,
   getSyncPayBaseUrl,
   isSyncPayPaidStatus,
-} from "@/lib/billing/syncpay";
+} from "./syncpay.ts";
 
 export type { SaasSubscriptionStatus, WorkspaceSubscriptionRow };
 export {
@@ -34,23 +54,52 @@ export interface WorkspaceUsageStats {
   blueprintAppliesMonth: number;
   activeFlows: number;
   flowSessionsMonth: number;
+  messagesProcessedMonth: number;
+  automationRunsMonth: number;
+  apiCallsMonth: number;
+  storageMb: number;
+}
+
+export interface WorkspaceOverageOverview {
+  pricingVersion: string;
+  settings: WorkspaceOverageSettingsRow;
+  limits: EffectiveWorkspaceLimits;
+  financialState: FinancialState;
+  subscriptionAccessState: SubscriptionAccessState;
+  thresholdLevel: 0 | 80 | 90 | 100;
+  threeChoices: ThreeChoicesEvaluation;
+  nextCycleEstimateCents: number;
 }
 
 export interface WorkspaceSubscriptionSummary {
   subscription: WorkspaceSubscriptionRow;
   effectivePlan: PlanDefinition;
+  enterpriseContract: EnterpriseContractRow | null;
+  overage: WorkspaceOverageOverview;
   usage: WorkspaceUsageStats;
   downgradeNotice: string | null;
 }
 
 export interface SaasChargeRequest {
   workspaceId: string;
-  plan: Exclude<PlanId, "free">;
+  plan: Exclude<PlanId, "free" | "enterprise">;
   billingCycle: "monthly" | "yearly";
   billingType: "PIX" | "BOLETO" | "CREDIT_CARD";
   billingName: string;
   billingTaxId: string;
   billingEmail: string;
+}
+
+export interface OverageOneTimeChargeRequest {
+  workspaceId: string;
+  description: string;
+  amountCents: number;
+  dueDate: string;
+  billingType: "PIX" | "BOLETO" | "CREDIT_CARD";
+  billingName: string;
+  billingTaxId: string;
+  billingEmail: string;
+  externalReference: string;
 }
 
 export interface SaasChargeResult {
@@ -67,6 +116,7 @@ export interface SaasChargeResult {
 export interface SaasBillingProvider {
   readonly name: string;
   createSubscriptionCharge(input: SaasChargeRequest): Promise<SaasChargeResult>;
+  createOneTimeCharge?(input: OverageOneTimeChargeRequest): Promise<SaasChargeResult>;
   verifyPayment(externalPaymentId: string): Promise<{
     paid: boolean;
     status: string;
@@ -138,7 +188,11 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
     return data;
   }
 
-  private async ensureCustomer(input: SaasChargeRequest): Promise<string> {
+  private async ensureCustomer(input: {
+    billingEmail: string;
+    billingName: string;
+    billingTaxId: string;
+  }): Promise<string> {
     const search = await this.req<{ data?: Array<{ id: string }> }>(
       `/customers?email=${encodeURIComponent(input.billingEmail)}`
     );
@@ -155,6 +209,58 @@ export class AsaasSaasBillingProvider implements SaasBillingProvider {
       }),
     });
     return created.id;
+  }
+
+  async createOneTimeCharge(
+    input: OverageOneTimeChargeRequest
+  ): Promise<SaasChargeResult> {
+    const customerId = await this.ensureCustomer(input);
+    const asaasBillingType =
+      input.billingType === "CREDIT_CARD" ? "UNDEFINED" : input.billingType;
+
+    const payment = await this.req<{
+      id: string;
+      status: string;
+      invoiceUrl?: string;
+      bankSlipUrl?: string;
+      dueDate?: string;
+    }>("/payments", {
+      method: "POST",
+      body: JSON.stringify({
+        customer: customerId,
+        billingType: asaasBillingType,
+        value: Number((input.amountCents / 100).toFixed(2)),
+        dueDate: input.dueDate,
+        description: input.description,
+        externalReference: input.externalReference,
+      }),
+    });
+
+    let pixQrCode: string | null = null;
+    if (payment.id && input.billingType === "PIX") {
+      try {
+        const qr = await this.req<{ payload?: string }>(
+          `/payments/${payment.id}/pixQrCode`
+        );
+        pixQrCode = qr.payload ?? null;
+      } catch {
+        pixQrCode = null;
+      }
+    }
+
+    const paid =
+      payment.status === "RECEIVED" || payment.status === "CONFIRMED";
+
+    return {
+      providerCustomerId: customerId,
+      providerSubscriptionId: null,
+      externalPaymentId: payment.id,
+      invoiceUrl: payment.invoiceUrl ?? payment.bankSlipUrl ?? null,
+      pixQrCode,
+      status: paid ? "paid" : "pending",
+      amountCents: input.amountCents,
+      dueDate: payment.dueDate ?? input.dueDate,
+    };
   }
 
   async createSubscriptionCharge(
@@ -501,8 +607,14 @@ export async function getWorkspaceSubscriptionSummary(
   const monthKey = getMonthKey();
   const monthStartIso = `${monthKey}-01T00:00:00.000Z`;
   const nowIso = new Date(now).toISOString();
+
+  const { data: commIdsRows } = await admin
+    .from("communities")
+    .select("id")
+    .eq("workspace_id", workspaceId);
+  const commIds = (commIdsRows ?? []).map((c) => c.id as string);
+
   const [
-    { count: commCount },
     { count: membersCount },
     { count: pendingInvitesCount },
     { count: keysCount },
@@ -510,11 +622,14 @@ export async function getWorkspaceSubscriptionSummary(
     blueprintRunsRes,
     activeFlowsRes,
     flowSessionsRes,
+    contractRes,
+    overageSettingsRes,
+    pendingOverageInvRes,
+    messagesMonthRes,
+    eventsMonthRes,
+    apiCallsMonthRes,
+    mediaAssetsRes,
   ] = await Promise.all([
-    admin
-      .from("communities")
-      .select("id", { count: "exact", head: true })
-      .eq("workspace_id", workspaceId),
     admin
       .from("people")
       .select("id", { count: "exact", head: true })
@@ -550,19 +665,137 @@ export async function getWorkspaceSubscriptionSummary(
       .select("id", { count: "exact", head: true })
       .eq("workspace_id", workspaceId)
       .gte("criado_em", monthStartIso),
+    admin
+      .from("enterprise_contracts")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "active")
+      .maybeSingle(),
+    admin
+      .from("workspace_overage_settings")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .maybeSingle(),
+    admin
+      .from("saas_invoices")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("invoice_kind", "overage")
+      .in("status", ["pending", "overdue"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    commIds.length > 0
+      ? admin
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .in("community_id", commIds)
+          .gte("created_at", monthStartIso)
+      : Promise.resolve({ count: 0 }),
+    admin
+      .from("events")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .gte("created_at", monthStartIso),
+    admin
+      .from("audit_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .eq("actor_type", "api_key")
+      .gte("created_at", monthStartIso),
+    admin
+      .from("media_assets")
+      .select("size_bytes")
+      .eq("workspace_id", workspaceId)
+      .limit(500),
   ]);
+
+  const contract = (contractRes.error ? null : contractRes.data) as EnterpriseContractRow | null;
+  const defaultSettings: WorkspaceOverageSettingsRow = {
+    workspace_id: workspaceId,
+    auto_overage_enabled: false,
+    monthly_spending_cap_cents: 0,
+    approved_extra_blocks: 0,
+    suspended_extra_blocks: 0,
+    renew_extra_capacity: true,
+    grace_days: clampGraceDays(contract?.grace_days),
+    financial_state: "em_dia",
+    pricing_version: BILLING_PRICING_VERSION,
+  };
+  const overageSettings = ((overageSettingsRes.error ? null : overageSettingsRes.data) ??
+    defaultSettings) as WorkspaceOverageSettingsRow;
+
+  const effectivePlan = resolvePlanWithContract(resolved.effectivePlanId, contract);
+  const limits = calculateEffectiveLimits(
+    resolved.effectivePlanId,
+    contract,
+    overageSettings
+  );
+  const currentMembers = membersCount ?? 0;
+  const thresholdLevel = getThresholdAlertLevel(
+    currentMembers,
+    limits.effectiveMembersLimit
+  );
+  const pendingOverageInvoice = pendingOverageInvRes.error
+    ? null
+    : pendingOverageInvRes.data;
+  const financialState = resolveOverageFinancialState({
+    thresholdLevel,
+    settings: overageSettings,
+    pendingOverageInvoice,
+    recentlyRegularized: overageSettings.financial_state === "regularizado",
+    nowMs: now,
+  });
+  const subscriptionAccessState = resolveSubscriptionAccessState({
+    planId: resolved.effectivePlanId,
+    subscriptionStatus: sub.status,
+    hasPendingOrOverdueOverage: Boolean(pendingOverageInvoice),
+  });
+  const threeChoices = evaluateThreeChoices({
+    planId: resolved.effectivePlanId,
+    contract,
+    settings: overageSettings,
+    currentMembers,
+    currentPeriodEnd: sub.current_period_end,
+    nowMs: now,
+  });
+
+  const storageBytes = (mediaAssetsRes.data ?? []).reduce(
+    (acc, row) => acc + Number((row as { size_bytes?: number }).size_bytes ?? 0),
+    0
+  );
+  const storageMb = Number((storageBytes / (1024 * 1024)).toFixed(2));
+  const recurringOverageCents = overageSettings.renew_extra_capacity
+    ? limits.activeExtraBlocks * limits.overageRule.blockPriceCents
+    : 0;
 
   return {
     subscription: sub,
-    effectivePlan: PLANS[resolved.effectivePlanId] ?? PLANS.free,
+    effectivePlan,
+    enterpriseContract: contract,
+    overage: {
+      pricingVersion: limits.pricingVersion,
+      settings: overageSettings,
+      limits,
+      financialState,
+      subscriptionAccessState,
+      thresholdLevel,
+      threeChoices,
+      nextCycleEstimateCents:
+        limits.monthlyBasePriceCents + recurringOverageCents,
+    },
     usage: {
-      communities: commCount ?? 0,
-      members: membersCount ?? 0,
+      communities: commIds.length,
+      members: currentMembers,
       apiKeys: keysCount ?? 0,
       teamMembers: (teamCount ?? 1) + (pendingInvitesCount ?? 0),
       blueprintAppliesMonth: blueprintRunsRes.error ? 0 : (blueprintRunsRes.count ?? 0),
       activeFlows: activeFlowsRes.error ? 0 : (activeFlowsRes.count ?? 0),
       flowSessionsMonth: flowSessionsRes.error ? 0 : (flowSessionsRes.count ?? 0),
+      messagesProcessedMonth: messagesMonthRes.count ?? 0,
+      automationRunsMonth: eventsMonthRes.count ?? 0,
+      apiCallsMonth: apiCallsMonthRes.count ?? 0,
+      storageMb,
     },
     downgradeNotice: resolved.downgradeNotice,
   };
@@ -608,14 +841,14 @@ export async function enforcePlanQuota(
   if (resource === "webhook" && !effectivePlan.features.webhooks) {
     return {
       allowed: false,
-      error: `Webhooks exigem o plano Criador ou Pro (plano atual: ${effectivePlan.name}).`,
+      error: `Webhooks exigem o plano Criador, Pro ou Enterprise (plano atual: ${effectivePlan.name}).`,
       summary,
     };
   }
   if (resource === "mcp" && !effectivePlan.features.mcp) {
     return {
       allowed: false,
-      error: `O servidor MCP exige o plano Criador ou Pro (plano atual: ${effectivePlan.name}).`,
+      error: `O servidor MCP exige o plano Criador, Pro ou Enterprise (plano atual: ${effectivePlan.name}).`,
       summary,
     };
   }

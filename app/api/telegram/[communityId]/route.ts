@@ -28,6 +28,7 @@ import {
   type TelegramUpdateMessage,
 } from "@/lib/adapters/telegram";
 import { recordAuditLog } from "@/lib/audit";
+import { canMonitorNewMemberInWorkspace } from "@/lib/billing/usage";
 import { dispatchWorkspaceNotification } from "@/lib/notifications/server";
 import { ROUTES } from "@/lib/routes";
 import {
@@ -227,6 +228,11 @@ async function ensureTelegramPersonIdentity(
         .eq("id", existing.person_id),
     ]);
     return { personId: existing.person_id, identityId: existing.id };
+  }
+
+  const memberAllowance = await canMonitorNewMemberInWorkspace(admin, workspaceId);
+  if (!memberAllowance.allowed) {
+    return null;
   }
 
   const { data: person } = await admin

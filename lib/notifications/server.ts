@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { sendTransactionalEmail } from "@/lib/email/resend";
-import { ROUTES } from "@/lib/routes";
+import { sendTransactionalEmail } from "../email/resend.ts";
+import { ROUTES } from "../routes.ts";
 
 export type NotificationType =
   | "bot_offline"

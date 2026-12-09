@@ -167,7 +167,7 @@ const FAQS = [
   },
   {
     q: "Quais IAs posso conectar no painel?",
-    a: "Três caminhos coexistem: (1) cadastrar sua própria chave da Anthropic (Claude), OpenAI ou Google Gemini em Configurações; (2) conectar agentes via chave de API e servidor MCP nos planos Criador e Pro; ou (3) copiar o prompt universal e colar o plano JSON gerado por qualquer IA.",
+    a: "Três caminhos coexistem: (1) cadastrar sua própria chave da Anthropic (Claude), OpenAI ou Google Gemini em Configurações; (2) conectar agentes via chave de API e servidor MCP nos planos Criador, Pro e Enterprise; ou (3) copiar o prompt universal e colar o plano JSON gerado por qualquer IA.",
   },
   {
     q: "Uma IA externa pode alterar meu servidor ou publicar um fluxo sozinha?",

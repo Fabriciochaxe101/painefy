@@ -2,13 +2,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NormalizedInboundMessage } from "@/lib/adapters/types";
 import type { Command } from "@/lib/types/database";
 import { emitEvent } from "@/lib/events";
+import { canMonitorNewMemberInWorkspace } from "@/lib/billing/usage";
 
 const commandCooldowns = new Map<string, number>();
 
 export interface IngestResult {
   channelId: string;
-  identityId: string;
-  personId: string;
+  identityId: string | null;
+  personId: string | null;
   messageId: string;
   matchedCommand: Command | null;
 }
@@ -54,8 +55,8 @@ export async function ingestInboundMessage(
     .eq("external_user_id", msg.externalUserId)
     .maybeSingle();
 
-  let identityId: string;
-  let personId: string;
+  let identityId: string | null = null;
+  let personId: string | null = null;
 
   if (existingIdentity) {
     identityId = existingIdentity.id;
@@ -78,52 +79,58 @@ export async function ingestInboundMessage(
       })
       .eq("id", personId);
   } else {
-    const { data: newPerson, error: personError } = await admin
-      .from("people")
-      .insert({
-        workspace_id: workspaceId,
-        display_name: msg.displayName,
-        avatar_url: msg.avatarUrl,
-        notes: "",
-        tags: [],
-      })
-      .select("id")
-      .single();
-
-    if (personError || !newPerson) {
-      throw new Error(
-        `Falha ao criar pessoa: ${personError?.message ?? "desconhecido"}`
-      );
-    }
-
-    personId = newPerson.id;
-
-    const { data: newIdentity, error: identityError } = await admin
-      .from("identities")
-      .upsert(
-        {
-          person_id: personId,
-          community_id: communityId,
-          platform: msg.platform,
-          external_user_id: msg.externalUserId,
-          username: msg.username,
+    const memberAllowance = await canMonitorNewMemberInWorkspace(
+      admin,
+      workspaceId
+    );
+    if (memberAllowance.allowed) {
+      const { data: newPerson, error: personError } = await admin
+        .from("people")
+        .insert({
+          workspace_id: workspaceId,
+          display_name: msg.displayName,
           avatar_url: msg.avatarUrl,
-          first_seen_at: msg.createdAt,
-          last_seen_at: msg.createdAt,
-        },
-        { onConflict: "community_id,external_user_id" }
-      )
-      .select("id, person_id")
-      .single();
+          notes: "",
+          tags: [],
+        })
+        .select("id")
+        .single();
 
-    if (identityError || !newIdentity) {
-      throw new Error(
-        `Falha ao criar identidade: ${identityError?.message ?? "desconhecido"}`
-      );
+      if (personError || !newPerson) {
+        throw new Error(
+          `Falha ao criar pessoa: ${personError?.message ?? "desconhecido"}`
+        );
+      }
+
+      personId = newPerson.id;
+
+      const { data: newIdentity, error: identityError } = await admin
+        .from("identities")
+        .upsert(
+          {
+            person_id: personId,
+            community_id: communityId,
+            platform: msg.platform,
+            external_user_id: msg.externalUserId,
+            username: msg.username,
+            avatar_url: msg.avatarUrl,
+            first_seen_at: msg.createdAt,
+            last_seen_at: msg.createdAt,
+          },
+          { onConflict: "community_id,external_user_id" }
+        )
+        .select("id, person_id")
+        .single();
+
+      if (identityError || !newIdentity) {
+        throw new Error(
+          `Falha ao criar identidade: ${identityError?.message ?? "desconhecido"}`
+        );
+      }
+
+      identityId = newIdentity.id;
+      personId = newIdentity.person_id;
     }
-
-    identityId = newIdentity.id;
-    personId = newIdentity.person_id;
   }
 
   // 3. Resolve reply_to interno, se houver

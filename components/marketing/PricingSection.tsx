@@ -3,7 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Check } from "lucide-react";
-import { PLAN_LIST, formatPlanPriceBrl } from "@/lib/plans";
+import {
+  PLAN_LIST,
+  formatCurrencyBrlCents,
+  formatPlanPriceBrl,
+} from "@/lib/plans";
 import { ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
@@ -57,8 +61,9 @@ export function PricingSection({
         </div>
       </div>
 
-      <div className="mt-10 grid grid-cols-1 gap-6 sm:mt-12 md:grid-cols-2 lg:grid-cols-3">
-        {PLAN_LIST.map((plan, idx) => {
+      <div className="mt-10 grid grid-cols-1 gap-6 sm:mt-12 md:grid-cols-2 xl:grid-cols-4">
+        {PLAN_LIST.map((plan) => {
+          const isEnterprise = plan.id === "enterprise";
           const cents = annual
             ? plan.priceYearlyMonthlyCents
             : plan.priceMonthlyCents;
@@ -70,7 +75,6 @@ export function PricingSection({
               featured={plan.featured}
               className={cn(
                 "flex flex-col justify-between rounded-3xl sm:rounded-[32px]",
-                idx === 2 && "md:col-span-2 md:mx-auto md:w-full md:max-w-md lg:col-span-1 lg:max-w-none",
                 plan.featured && "border-accent ring-1 ring-accent/25"
               )}
             >
@@ -84,21 +88,38 @@ export function PricingSection({
                       Mais escolhido
                     </span>
                   )}
+                  {isEnterprise && (
+                    <span className="rounded-full border border-border-default bg-surface px-3 py-0.5 text-[11px] font-medium text-text-secondary">
+                      Sob contrato
+                    </span>
+                  )}
                 </div>
                 <p className="mt-2 text-sm text-text-secondary">
                   {plan.tagline}
                 </p>
 
-                <div className="mt-6 flex items-baseline gap-1">
+                <div className="mt-6 flex flex-wrap items-baseline gap-1">
+                  {isEnterprise && (
+                    <span className="w-full text-xs font-medium text-text-secondary">
+                      A partir de
+                    </span>
+                  )}
                   <span className="text-4xl font-light tracking-tight text-text-primary">
                     {formatPlanPriceBrl(cents)}
                   </span>
                   <span className="text-sm text-text-secondary">/mês</span>
                 </div>
-                {annual && cents > 0 && (
-                  <p className="mt-1 text-xs text-success">
-                    Cobrado anualmente ({formatPlanPriceBrl(cents * 12)}/ano)
+                {isEnterprise ? (
+                  <p className="mt-1 text-xs text-text-secondary">
+                    Orçamento e aprovação conforme contrato
                   </p>
+                ) : (
+                  annual &&
+                  cents > 0 && (
+                    <p className="mt-1 text-xs text-success">
+                      Cobrado anualmente ({formatPlanPriceBrl(cents * 12)}/ano)
+                    </p>
+                  )
                 )}
 
                 <ul className="mt-6 space-y-2.5 text-sm text-text-primary">
@@ -114,7 +135,11 @@ export function PricingSection({
               <div className="mt-8">
                 <Link
                   href={
-                    isAuthenticated ? ROUTES.configuracoesPlano : ROUTES.login
+                    isEnterprise
+                      ? `${ROUTES.contato}?plano=enterprise`
+                      : isAuthenticated
+                        ? ROUTES.configuracoesPlano
+                        : ROUTES.login
                   }
                 >
                   <Button
@@ -125,7 +150,9 @@ export function PricingSection({
                       ? "Começar grátis"
                       : plan.id === "creator"
                         ? "Assinar Criador"
-                        : "Assinar Pro"}
+                        : plan.id === "pro"
+                          ? "Assinar Pro"
+                          : "Falar com vendas"}
                   </Button>
                 </Link>
               </div>
@@ -134,8 +161,12 @@ export function PricingSection({
         })}
       </div>
 
+      <p className="mx-auto mt-6 max-w-3xl text-center text-xs leading-relaxed text-text-secondary sm:text-sm">
+        Ultrapassou o limite? Nos planos elegíveis, você pode contratar capacidade adicional ou fazer upgrade. Nenhuma cobrança extra é realizada sem sua autorização.
+      </p>
+
       {/* Tabela comparativa gerada diretamente de lib/plans.ts */}
-      <div className="mt-12 overflow-hidden rounded-3xl border border-border-default bg-primary sm:rounded-[32px]">
+      <div className="mt-10 overflow-hidden rounded-3xl border border-border-default bg-primary sm:rounded-[32px]">
         <div className="border-b border-border-default bg-surface px-6 py-4">
           <h3 className="text-base font-semibold text-text-primary">
             Comparativo completo de limites por plano
@@ -145,7 +176,7 @@ export function PricingSection({
           </p>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[680px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-border-default bg-surface/60 text-xs font-semibold uppercase tracking-wider text-text-secondary">
                 <th className="px-6 py-3.5">Recurso</th>
@@ -161,12 +192,25 @@ export function PricingSection({
                 {
                   label: "Comunidades conectadas",
                   render: (p: (typeof PLAN_LIST)[number]) =>
-                    String(p.maxCommunities),
+                    p.id === "enterprise"
+                      ? "Sob contrato"
+                      : String(p.maxCommunities),
                 },
                 {
-                  label: "Membros sincronizados",
+                  label: "Membros monitorados",
                   render: (p: (typeof PLAN_LIST)[number]) =>
-                    p.maxMembers.toLocaleString("pt-BR"),
+                    p.id === "enterprise"
+                      ? `A partir de ${p.maxMembers.toLocaleString("pt-BR")}`
+                      : p.maxMembers.toLocaleString("pt-BR"),
+                },
+                {
+                  label: "Capacidade adicional (excedente)",
+                  render: (p: (typeof PLAN_LIST)[number]) =>
+                    !p.overage.allowed
+                      ? "Não disponível (R$ 0)"
+                      : p.id === "enterprise"
+                        ? `+${p.overage.blockSizeMembers.toLocaleString("pt-BR")} a partir de ${formatCurrencyBrlCents(p.overage.blockPriceCents)}/mês`
+                        : `+${p.overage.blockSizeMembers.toLocaleString("pt-BR")} por ${formatCurrencyBrlCents(p.overage.blockPriceCents)}/mês`,
                 },
                 {
                   label: "Fluxos de conversa ativos",
@@ -203,6 +247,13 @@ export function PricingSection({
                     p.features.webhooks && p.features.mcp
                       ? "Incluído"
                       : "Não incluído",
+                },
+                {
+                  label: "Retenção e suporte",
+                  render: (p: (typeof PLAN_LIST)[number]) =>
+                    p.id === "enterprise"
+                      ? "Personalizada + suporte prioritário"
+                      : `${p.retentionDays} dias`,
                 },
               ].map((row) => (
                 <tr key={row.label}>

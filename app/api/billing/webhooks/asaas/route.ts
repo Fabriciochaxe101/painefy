@@ -9,6 +9,12 @@ import {
   computeRenewedPeriodEnd,
   evaluateSaasWebhookAction,
 } from "@/lib/billing/logic";
+import {
+  clampGraceDays,
+  evaluateOverageWebhookAction,
+} from "@/lib/billing/overages";
+import { confirmOverageInvoicePayment } from "@/lib/billing/overage-lifecycle";
+import { invalidateWorkspaceMonitoringCache } from "@/lib/billing/usage";
 import { dispatchWorkspaceNotification } from "@/lib/notifications/server";
 import { ROUTES } from "@/lib/routes";
 
@@ -103,6 +109,101 @@ export async function POST(request: Request) {
     )
     .eq("workspace_id", invoice.workspace_id)
     .maybeSingle();
+
+  // Fatura específica de capacidade adicional (excedente) não altera a assinatura base
+  if (invoice.invoice_kind === "overage") {
+    const overageDecision = evaluateOverageWebhookAction({
+      verifiedPaid: verified.paid,
+      verifiedStatus: verified.status,
+      currentInvoiceStatus: String(invoice.status ?? ""),
+      payloadEvent: payload?.event ?? null,
+    });
+
+    if (overageDecision === "idempotent_paid") {
+      return NextResponse.json({ ok: true, idempotent: true, kind: "overage" });
+    }
+
+    if (overageDecision === "activate_overage_paid") {
+      const outcome = await confirmOverageInvoicePayment(
+        admin,
+        invoice,
+        verified.amountCents
+      );
+      return NextResponse.json({
+        ok: true,
+        kind: "overage",
+        activated: true,
+        restored: outcome.restored,
+      });
+    }
+
+    if (overageDecision === "mark_overage_overdue") {
+      const graceDays = clampGraceDays(invoice.grace_days);
+      const graceUntil =
+        invoice.grace_until ??
+        new Date(Date.now() + graceDays * 86400_000).toISOString();
+
+      await Promise.all([
+        admin
+          .from("saas_invoices")
+          .update({ status: "overdue", grace_until: graceUntil })
+          .eq("id", invoice.id),
+        admin
+          .from("workspace_overage_settings")
+          .update({
+            financial_state: "em_tolerancia",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("workspace_id", invoice.workspace_id),
+      ]);
+
+      await dispatchWorkspaceNotification(admin, {
+        workspaceId: invoice.workspace_id,
+        type: "payment_failed",
+        severity: "warning",
+        title: "Fatura de excedente em tolerância",
+        body: `Não confirmamos sua fatura de capacidade adicional. Você tem ${graceDays} dia(s) de tolerância (até ${new Date(graceUntil).toLocaleDateString("pt-BR")}) antes da suspensão apenas dos blocos extras.`,
+        linkHref: ROUTES.configuracoesPlano,
+        dedupKey: `overage-overdue-${invoice.id}`,
+      });
+
+      return NextResponse.json({ ok: true, kind: "overage", overdue: true });
+    }
+
+    if (overageDecision === "mark_overage_refunded") {
+      const blocksToRevoke = Math.max(0, Number(invoice.additional_blocks ?? 0));
+      const { data: ovSettings } = await admin
+        .from("workspace_overage_settings")
+        .select("approved_extra_blocks")
+        .eq("workspace_id", invoice.workspace_id)
+        .maybeSingle();
+
+      const nextBlocks = Math.max(
+        0,
+        Number(ovSettings?.approved_extra_blocks ?? 0) - blocksToRevoke
+      );
+
+      await Promise.all([
+        admin
+          .from("saas_invoices")
+          .update({ status: "refunded", suspended_at: new Date().toISOString() })
+          .eq("id", invoice.id),
+        admin
+          .from("workspace_overage_settings")
+          .update({
+            approved_extra_blocks: nextBlocks,
+            financial_state: nextBlocks === 0 ? "excedente_suspenso" : "excedente_autorizado",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("workspace_id", invoice.workspace_id),
+      ]);
+
+      invalidateWorkspaceMonitoringCache(invoice.workspace_id);
+      return NextResponse.json({ ok: true, kind: "overage", refunded: true });
+    }
+
+    return NextResponse.json({ ok: true, kind: "overage" });
+  }
 
   const decision = evaluateSaasWebhookAction({
     verifiedPaid: verified.paid,

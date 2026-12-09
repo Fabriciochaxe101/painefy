@@ -40,7 +40,7 @@ interface AdminWorkspaceItem {
   name: string;
   created_at: string;
   subscription: {
-    plan: "free" | "creator" | "pro";
+    plan: "free" | "creator" | "pro" | "enterprise";
     status: "trialing" | "active" | "past_due" | "canceled";
     billing_cycle?: string;
     provider?: string;
@@ -56,7 +56,7 @@ interface AdminWorkspaceItem {
 
 interface AdminSummary {
   totalWorkspaces: number;
-  planCounts: { free: number; creator: number; pro: number };
+  planCounts: { free: number; creator: number; pro: number; enterprise?: number };
   subStatusCounts: {
     active: number;
     trialing: number;
@@ -219,6 +219,9 @@ interface ContactRow {
   name: string;
   email: string;
   message: string;
+  company?: string | null;
+  estimated_members?: number | null;
+  estimated_communities?: number | null;
   created_at: string;
 }
 
@@ -382,10 +385,17 @@ export function AdminDashboardClient({
   // Modals
   const [inspection, setInspection] = useState<InspectionPayload | null>(null);
   const [editingSubWs, setEditingSubWs] = useState<AdminWorkspaceItem | null>(null);
-  const [editPlan, setEditPlan] = useState<"free" | "creator" | "pro">("free");
+  const [editPlan, setEditPlan] = useState<"free" | "creator" | "pro" | "enterprise">("free");
   const [editSubStatus, setEditSubStatus] = useState<
     "trialing" | "active" | "past_due" | "canceled"
   >("active");
+  const [entMonthlyReais, setEntMonthlyReais] = useState("899");
+  const [entIncludedMembers, setEntIncludedMembers] = useState("100000");
+  const [entMaxCommunities, setEntMaxCommunities] = useState("50");
+  const [entMaxWorkspaces, setEntMaxWorkspaces] = useState("10");
+  const [entOveragePriceReais, setEntOveragePriceReais] = useState("149");
+  const [entGraceDays, setEntGraceDays] = useState("5");
+  const [entNotes, setEntNotes] = useState("");
 
   const loadAll = useCallback(
     async (opts?: { silent?: boolean; force?: boolean }) => {
@@ -1043,6 +1053,7 @@ export function AdminDashboardClient({
                 <option value="free">Grátis (free)</option>
                 <option value="creator">Criador (creator)</option>
                 <option value="pro">Pro (pro)</option>
+                <option value="enterprise">Enterprise (enterprise)</option>
               </select>
             </div>
           </div>
@@ -1587,9 +1598,17 @@ export function AdminDashboardClient({
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-text-primary">
                         {c.name} ({c.email})
+                        {c.company ? ` · ${c.company}` : ""}
                       </span>
-                      <Badge variant="neutral">{c.kind}</Badge>
+                      <Badge variant={c.kind === "enterprise_quote" ? "primary" : "neutral"}>
+                        {c.kind === "enterprise_quote" ? "Enterprise" : c.kind}
+                      </Badge>
                     </div>
+                    {(c.estimated_members || c.estimated_communities) && (
+                      <p className="text-[11px] font-medium text-accent">
+                        Estimativa: {c.estimated_members?.toLocaleString("pt-BR") ?? "—"} membros · {c.estimated_communities ?? "—"} comunidades
+                      </p>
+                    )}
                     <p className="whitespace-pre-wrap text-text-secondary">{c.message}</p>
                     <p className="text-[11px] text-text-secondary">
                       {formatDate(c.created_at)}
@@ -1801,6 +1820,20 @@ export function AdminDashboardClient({
                   workspaceId: editingSubWs.id,
                   plan: editPlan,
                   status: editSubStatus,
+                  ...(editPlan === "enterprise"
+                    ? {
+                        enterpriseContract: {
+                          monthlyPriceCents: Math.max(89900, Math.round(Number(entMonthlyReais || 899) * 100)),
+                          includedMembers: Math.max(1000, Math.round(Number(entIncludedMembers || 100000))),
+                          maxCommunities: Math.max(1, Math.round(Number(entMaxCommunities || 50))),
+                          maxWorkspaces: Math.max(1, Math.round(Number(entMaxWorkspaces || 10))),
+                          overageBlockSizeMembers: 50000,
+                          overageBlockPriceCents: Math.max(0, Math.round(Number(entOveragePriceReais || 149) * 100)),
+                          graceDays: Math.min(7, Math.max(3, Math.round(Number(entGraceDays || 5)))),
+                          notes: entNotes.trim() || undefined,
+                        },
+                      }
+                    : {}),
                 });
                 if (ok) setEditingSubWs(null);
               }}
@@ -1816,15 +1849,94 @@ export function AdminDashboardClient({
             <select
               value={editPlan}
               onChange={(e) =>
-                setEditPlan(e.target.value as "free" | "creator" | "pro")
+                setEditPlan(e.target.value as "free" | "creator" | "pro" | "enterprise")
               }
               className="h-10 w-full rounded-xl border border-border-default bg-surface px-3 text-sm text-text-primary"
             >
               <option value="free">Grátis (free)</option>
               <option value="creator">Criador (creator)</option>
               <option value="pro">Pro (pro)</option>
+              <option value="enterprise">Enterprise (sob contrato)</option>
             </select>
           </div>
+          {editPlan === "enterprise" && (
+            <div className="space-y-2.5 rounded-2xl border border-border-default bg-surface p-3 text-xs">
+              <p className="font-semibold text-text-primary">Contrato Enterprise</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Mensalidade (R$)</span>
+                  <input
+                    type="number"
+                    min={899}
+                    value={entMonthlyReais}
+                    onChange={(e) => setEntMonthlyReais(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Membros incluídos</span>
+                  <input
+                    type="number"
+                    min={1000}
+                    value={entIncludedMembers}
+                    onChange={(e) => setEntIncludedMembers(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Comunidades</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={entMaxCommunities}
+                    onChange={(e) => setEntMaxCommunities(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Excedente +50k (R$)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={entOveragePriceReais}
+                    onChange={(e) => setEntOveragePriceReais(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Workspaces</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={entMaxWorkspaces}
+                    onChange={(e) => setEntMaxWorkspaces(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">Tolerância (3-7d)</span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={7}
+                    value={entGraceDays}
+                    onChange={(e) => setEntGraceDays(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-text-secondary">Observações contratuais</span>
+                <input
+                  type="text"
+                  value={entNotes}
+                  onChange={(e) => setEntNotes(e.target.value)}
+                  placeholder="Proposta aprovada / SLA / retenção"
+                  className="h-9 w-full rounded-xl border border-border-default bg-primary px-2.5 text-text-primary"
+                />
+              </label>
+            </div>
+          )}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-text-secondary">Status</label>
             <select

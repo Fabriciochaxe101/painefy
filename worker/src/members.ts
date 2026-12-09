@@ -1,6 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Client, GuildMember, PartialGuildMember, User } from "discord.js";
 import { emitEvent } from "./events.js";
+import {
+  getRemainingMemberMonitoringSlots,
+  reserveMonitoringSlotsInCache,
+} from "./quota.js";
 
 export interface DiscordMemberInput {
   externalUserId: string;
@@ -94,6 +98,15 @@ export async function upsertDiscordIdentity(
     return existingIdentity.id;
   }
 
+  // Verifica capacidade contratada sem expulsar nem modificar o servidor Discord
+  const remainingSlots = await getRemainingMemberMonitoringSlots(
+    admin,
+    community.workspace_id
+  );
+  if (remainingSlots <= 0) {
+    return null;
+  }
+
   const { data: person, error: personError } = await admin
     .from("people")
     .insert({
@@ -139,6 +152,8 @@ export async function upsertDiscordIdentity(
     );
     return null;
   }
+
+  reserveMonitoringSlotsInCache(community.workspace_id, 1);
 
   return newIdentity.id;
 }
@@ -209,12 +224,23 @@ async function syncMemberBatch(
     synced += results.filter((r) => r.status === "fulfilled").length;
   }
 
-  // 2. Insere novos membros em lote; em caso de falha parcial, cai para upsert individual
+  // 2. Insere novos membros respeitando a capacidade restante de monitoramento do plano
   if (toInsert.length > 0) {
+    const remainingSlots = await getRemainingMemberMonitoringSlots(
+      admin,
+      community.workspace_id
+    );
+    const allowedInserts =
+      remainingSlots > 0 ? toInsert.slice(0, remainingSlots) : [];
+
+    if (allowedInserts.length === 0) {
+      return synced;
+    }
+
     const { data: insertedPeople, error: peopleInsertErr } = await admin
       .from("people")
       .insert(
-        toInsert.map((m) => ({
+        allowedInserts.map((m) => ({
           workspace_id: community.workspace_id,
           display_name: m.displayName,
           avatar_url: m.avatarUrl,
@@ -227,9 +253,9 @@ async function syncMemberBatch(
     if (
       !peopleInsertErr &&
       insertedPeople &&
-      insertedPeople.length === toInsert.length
+      insertedPeople.length === allowedInserts.length
     ) {
-      const identityRows = toInsert.map((m, idx) => ({
+      const identityRows = allowedInserts.map((m, idx) => ({
         person_id: insertedPeople[idx].id,
         community_id: community.id,
         platform: "discord" as const,
@@ -245,10 +271,14 @@ async function syncMemberBatch(
         .upsert(identityRows, { onConflict: "community_id,external_user_id" });
 
       if (!idUpsertErr) {
-        synced += toInsert.length;
+        reserveMonitoringSlotsInCache(
+          community.workspace_id,
+          allowedInserts.length
+        );
+        synced += allowedInserts.length;
       } else {
         const fallbackResults = await Promise.allSettled(
-          toInsert.map((m) => upsertDiscordIdentity(admin, community, m))
+          allowedInserts.map((m) => upsertDiscordIdentity(admin, community, m))
         );
         synced += fallbackResults.filter(
           (r) => r.status === "fulfilled" && r.value !== null
@@ -256,7 +286,7 @@ async function syncMemberBatch(
       }
     } else {
       const fallbackResults = await Promise.allSettled(
-        toInsert.map((m) => upsertDiscordIdentity(admin, community, m))
+        allowedInserts.map((m) => upsertDiscordIdentity(admin, community, m))
       );
       synced += fallbackResults.filter(
         (r) => r.status === "fulfilled" && r.value !== null

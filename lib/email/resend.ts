@@ -1,4 +1,4 @@
-import { BRAND } from "@/lib/brand";
+import { BRAND } from "../brand.ts";
 
 export interface SendTransactionalEmailInput {
   to: string | string[];

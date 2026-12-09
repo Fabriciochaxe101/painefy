@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { extractRequestIp, recordAuditLog } from "@/lib/audit";
+import { invalidateWorkspaceMonitoringCache } from "@/lib/billing/usage";
+import { BILLING_PRICING_VERSION } from "@/lib/plans";
 import {
   ADMIN_DASHBOARD_CACHE_TTL_MS,
   getAdminDashboardCache,
@@ -32,8 +34,23 @@ const adminActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("update_subscription"),
     workspaceId: z.string().uuid(),
-    plan: z.enum(["free", "creator", "pro"]),
+    plan: z.enum(["free", "creator", "pro", "enterprise"]),
     status: z.enum(["trialing", "active", "past_due", "canceled"]),
+    enterpriseContract: z
+      .object({
+        monthlyPriceCents: z.number().int().min(89900).max(50_000_000),
+        includedMembers: z.number().int().min(1000).max(50_000_000),
+        maxCommunities: z.number().int().min(1).max(10_000),
+        maxWorkspaces: z.number().int().min(1).max(1_000),
+        maxTeamMembers: z.number().int().min(1).max(1_000).default(50),
+        maxApiKeys: z.number().int().min(1).max(1_000).default(50),
+        retentionDays: z.number().int().min(30).max(3650).default(730),
+        overageBlockSizeMembers: z.number().int().min(1000).max(5_000_000).default(50000),
+        overageBlockPriceCents: z.number().int().min(0).max(10_000_000).default(14900),
+        graceDays: z.number().int().min(3).max(7).default(5),
+        notes: z.string().trim().max(1000).optional(),
+      })
+      .optional(),
   }),
   z.object({
     action: z.literal("retry_outbox"),
@@ -256,7 +273,7 @@ export async function GET(request: Request) {
       .limit(20),
     admin
       .from("saas_invoices")
-      .select("id, workspace_id, plan, billing_cycle, billing_type, amount_cents, status, due_date, paid_at, created_at")
+      .select("id, workspace_id, plan, billing_cycle, billing_type, amount_cents, status, due_date, paid_at, created_at, invoice_kind, additional_blocks")
       .order("created_at", { ascending: false })
       .limit(80),
     admin
@@ -316,7 +333,7 @@ export async function GET(request: Request) {
       .limit(40),
     admin
       .from("contact_submissions")
-      .select("id, kind, name, email, message, created_at")
+      .select("id, kind, name, email, message, company, estimated_members, estimated_communities, created_at")
       .order("created_at", { ascending: false })
       .limit(50),
     admin
@@ -365,12 +382,12 @@ export async function GET(request: Request) {
   }));
 
   // Métricas agregadas globais
-  const planCounts = { free: 0, creator: 0, pro: 0 };
+  const planCounts = { free: 0, creator: 0, pro: 0, enterprise: 0 };
   const subStatusCounts = { active: 0, trialing: 0, past_due: 0, canceled: 0 };
   for (const ws of enrichedWorkspaces) {
     const p = String((ws.subscription as { plan?: string }).plan ?? "free");
     const st = String((ws.subscription as { status?: string }).status ?? "active");
-    if (p === "free" || p === "creator" || p === "pro") planCounts[p] += 1;
+    if (p === "free" || p === "creator" || p === "pro" || p === "enterprise") planCounts[p] += 1;
     if (st === "active" || st === "trialing" || st === "past_due" || st === "canceled") {
       subStatusCounts[st] += 1;
     }
@@ -558,18 +575,65 @@ export async function POST(request: Request) {
   const data = parsed.data;
 
   if (data.action === "update_subscription") {
+    const nowIso = new Date().toISOString();
+    const { data: existingSub } = await admin
+      .from("workspace_subscriptions")
+      .select("current_period_end")
+      .eq("workspace_id", data.workspaceId)
+      .maybeSingle();
+
+    const nextPeriodEnd =
+      data.plan === "free"
+        ? null
+        : existingSub?.current_period_end &&
+            new Date(existingSub.current_period_end).getTime() > Date.now()
+          ? existingSub.current_period_end
+          : new Date(Date.now() + 30 * 86400_000).toISOString();
+
     const { error } = await admin.from("workspace_subscriptions").upsert(
       {
         workspace_id: data.workspaceId,
         plan: data.plan,
         status: data.status,
-        updated_at: new Date().toISOString(),
+        current_period_end: nextPeriodEnd,
+        updated_at: nowIso,
       },
       { onConflict: "workspace_id" }
     );
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
+
+    if (data.plan === "enterprise") {
+      const c = data.enterpriseContract;
+      await admin
+        .from("enterprise_contracts")
+        .update({ status: "canceled", updated_at: nowIso })
+        .eq("workspace_id", data.workspaceId)
+        .eq("status", "active");
+
+      await admin.from("enterprise_contracts").insert({
+        workspace_id: data.workspaceId,
+        status: data.status === "canceled" ? "canceled" : "active",
+        pricing_version: BILLING_PRICING_VERSION,
+        monthly_price_cents: c?.monthlyPriceCents ?? 89900,
+        billing_cycle: "monthly",
+        included_members: c?.includedMembers ?? 100000,
+        max_communities: c?.maxCommunities ?? 50,
+        max_workspaces: c?.maxWorkspaces ?? 10,
+        max_team_members: c?.maxTeamMembers ?? 50,
+        max_api_keys: c?.maxApiKeys ?? 50,
+        retention_days: c?.retentionDays ?? 730,
+        overage_block_size_members: c?.overageBlockSizeMembers ?? 50000,
+        overage_block_price_cents: c?.overageBlockPriceCents ?? 14900,
+        grace_days: c?.graceDays ?? 5,
+        approved_by: user.id,
+        approved_at: nowIso,
+        notes: c?.notes ?? "Aprovado administrativamente via Super Admin",
+      });
+    }
+
+    invalidateWorkspaceMonitoringCache(data.workspaceId);
     await recordAuditLog(admin, {
       workspaceId: data.workspaceId,
       actorId: user.id,
@@ -577,11 +641,15 @@ export async function POST(request: Request) {
       action: "admin.subscription_updated",
       targetType: "workspace",
       targetId: data.workspaceId,
-      metadata: { plan: data.plan, status: data.status },
+      metadata: {
+        plan: data.plan,
+        status: data.status,
+        hasEnterpriseContract: data.plan === "enterprise",
+      },
       ip,
     });
     invalidateAdminDashboardCache();
-    return NextResponse.json({ ok: true, message: "Plano/status atualizado." });
+    return NextResponse.json({ ok: true, message: "Plano/contrato atualizado." });
   }
 
   if (data.action === "retry_outbox") {

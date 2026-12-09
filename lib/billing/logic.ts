@@ -41,7 +41,11 @@ export function resolveEffectiveSubscriptionState(
   nowMs = Date.now()
 ): ResolvedSubscriptionState {
   const rawPlan: PlanId =
-    sub.plan === "creator" || sub.plan === "pro" ? sub.plan : "free";
+    sub.plan === "creator" ||
+    sub.plan === "pro" ||
+    sub.plan === "enterprise"
+      ? sub.plan
+      : "free";
 
   if (rawPlan === "free") {
     return {
