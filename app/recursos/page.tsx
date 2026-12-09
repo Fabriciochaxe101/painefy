@@ -26,51 +26,67 @@ export const metadata: Metadata = {
 
 const ITEMS = [
   {
+    id: "inbox",
     icon: Inbox,
     title: "Inbox em tempo real",
-    desc: "Suporte a canais de texto, anúncios, fóruns/threads no Discord e tópicos/canais/grupos no Telegram com anexos e embeds.",
+    desc: "Suporte a canais de texto, anúncios, fóruns/threads no Discord e tópicos/canais/grupos no Telegram com modo Multichat (até 4 chats simultâneos).",
   },
   {
+    id: "discord",
     icon: ShieldCheck,
-    title: "Moderação e Saúde dos Bots",
-    desc: "Expulsão, banimento, desbanimento, timeout e verificação contínua de permissões, hierarquia de cargos e privacy mode.",
+    title: "Moderação, Discord & Saúde dos Bots",
+    desc: "Bot oficial ou bot próprio no Discord via OAuth2, expulsão, banimento, timeout e Raio-X contínuo de permissões e hierarquia.",
   },
   {
+    id: "telegram",
     icon: Ticket,
-    title: "Tickets e Aprovações",
-    desc: "Atenda chamados abertos por comandos ou botões no Discord e revise ações sensíveis enviadas pelo servidor MCP.",
+    title: "Telegram, Tickets & Aprovações",
+    desc: "Grupos, canais e fóruns no Telegram via webhook seguro, atendimento de tickets por membro e aprovação humana para ações do MCP.",
   },
   {
+    id: "comandos",
     icon: Terminal,
-    title: "Comandos e Automações",
-    desc: "Sincronização automática de Slash Commands (Discord) e setMyCommands (Telegram), anti-spam, anti-link e captcha.",
+    title: "Comandos ricos (Embeds & Botões)",
+    desc: "Slash commands (Discord), embeds visuais, grade de botões clicáveis, respostas efêmeras, cooldown e aliases.",
   },
   {
+    id: "automacoes",
+    icon: Inbox,
+    title: "Automações e Anti-Spam",
+    desc: "Regras visuais Quando → Se → Então, boas-vindas, anti-link, anti-spam e captcha de entrada para Discord e Telegram.",
+  },
+  {
+    id: "montador",
     icon: FolderTree,
     title: "Montador de Servidor com IA",
     desc: "Planeje cargos por predefinições, categorias, canais, mensagens fixas e salas de voz temporárias com simulação e aprovação humana.",
   },
   {
+    id: "fluxos",
     icon: GitBranch,
     title: "Fluxos de Conversa em Etapas",
-    desc: "Atendimentos privados no Discord e Telegram com perguntas validadas, chamada HTTPS externa (SSRF + allowlist + HMAC) e retenção curta.",
+    desc: "Atendimentos privados no Discord e Telegram com ramificações condicionais, /voltar, dry-run e chamada HTTPS externa (SSRF + allowlist + HMAC).",
   },
   {
+    id: "retencao",
     icon: Search,
     title: "Busca Full-Text e Retenção",
-    desc: "Busca indexada em português com Ctrl+K e expurgo automático configurável (30, 90, 365 dias ou sem limite).",
+    desc: "Busca indexada em português com Ctrl+K e expurgo automático configurável (30, 90, 365 dias ou retenção contratual).",
   },
   {
+    id: "mcp",
     icon: Webhook,
-    title: "API v1, Webhooks e MCP",
-    desc: "Webhooks com assinatura HMAC SHA-256, proteção SSRF e servidor MCP com fila de aprovações.",
+    title: "API v1, Webhooks e 28 ferramentas MCP",
+    desc: "Webhooks com assinatura HMAC SHA-256, proteção SSRF e servidor MCP com 28 ferramentas e fila de aprovações.",
   },
   {
+    id: "byok",
     icon: Sparkles,
     title: "IA com a sua própria chave",
     desc: "IA com a sua própria chave (Anthropic, OpenAI ou Gemini); você paga direto ao provedor, com limite mensal de segurança e sem IA da plataforma.",
   },
   {
+    id: "rbac",
     icon: Lock,
     title: "Equipe RBAC & LGPD",
     desc: "5 papéis (Owner, Admin, Moderador, Atendente e Leitor), logs de auditoria em CSV e Portal do Titular.",
@@ -108,7 +124,12 @@ export default async function RecursosPage() {
           {ITEMS.map((item) => {
             const Icon = item.icon;
             return (
-              <Card key={item.title} padding="lg" className="rounded-[32px]">
+              <Card
+                key={item.title}
+                id={item.id}
+                padding="lg"
+                className="scroll-mt-24 rounded-[32px]"
+              >
                 <div className="flex h-11 w-11 items-center justify-center rounded-full bg-secondary text-text-primary">
                   <Icon className="h-5 w-5" />
                 </div>

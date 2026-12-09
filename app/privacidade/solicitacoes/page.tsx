@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
-import { ROUTES } from "@/lib/routes";
-import { PainefyLogo } from "@/components/ui/Logo";
+import { createClient } from "@/lib/supabase/server";
+import { MarketingShell } from "@/components/marketing/MarketingShell";
 import { DataRequestsPortalClient } from "@/components/legal/DataRequestsPortalClient";
 
 export const metadata: Metadata = {
@@ -12,27 +11,21 @@ export const metadata: Metadata = {
     "Solicite acesso, correção, oposição ou exclusão dos seus dados pessoais tratados nas comunidades conectadas.",
 };
 
-export default function SolicitacoesTitularPage() {
-  return (
-    <div className="min-h-dvh bg-surface text-text-primary">
-      <header className="border-b border-border-default bg-primary">
-        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
-          <Link href={ROUTES.home} className="flex items-center gap-2.5">
-            <PainefyLogo size="sm" />
-            <span className="text-base font-semibold">{BRAND.name}</span>
-          </Link>
-          <div className="flex items-center gap-4 text-sm text-text-secondary">
-            <Link href={ROUTES.privacidade} className="hover:text-text-primary">
-              Política de Privacidade
-            </Link>
-            <Link href={ROUTES.termos} className="hover:text-text-primary">
-              Termos
-            </Link>
-          </div>
-        </div>
-      </header>
+export default async function SolicitacoesTitularPage() {
+  let isAuthenticated = false;
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    isAuthenticated = Boolean(user);
+  } catch {
+    isAuthenticated = false;
+  }
 
-      <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
+  return (
+    <MarketingShell isAuthenticated={isAuthenticated} surface="surface">
+      <section className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
         <div className="rounded-3xl border border-border-default bg-primary p-6 sm:p-10">
           <p className="text-xs font-medium uppercase tracking-wider text-accent">
             LGPD · Art. 18
@@ -55,7 +48,7 @@ export default function SolicitacoesTitularPage() {
             <DataRequestsPortalClient />
           </div>
         </div>
-      </main>
-    </div>
+      </section>
+    </MarketingShell>
   );
 }

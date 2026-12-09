@@ -15,10 +15,13 @@ import { Card } from "@/components/ui/Card";
 
 export function PricingSection({
   isAuthenticated = false,
+  headingAs = "h2",
 }: {
   isAuthenticated?: boolean;
+  headingAs?: "h1" | "h2";
 }) {
   const [annual, setAnnual] = useState(false);
+  const HeadingTag = headingAs;
 
   return (
     <section id="precos" className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-10">
@@ -26,9 +29,9 @@ export function PricingSection({
         <p className="text-xs font-semibold uppercase tracking-wider text-accent">
           Preços transparentes
         </p>
-        <h2 className="mt-2 text-3xl font-light tracking-tight text-text-primary sm:text-4xl lg:text-5xl">
+        <HeadingTag className="mt-2 text-3xl font-light tracking-tight text-text-primary sm:text-4xl lg:text-5xl">
           Comece grátis, escale no seu ritmo
-        </h2>
+        </HeadingTag>
         <p className="mt-3 text-sm text-text-secondary sm:text-base">
           Comece gratuitamente no plano Grátis e faça upgrade quando sua comunidade crescer.
         </p>

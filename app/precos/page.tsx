@@ -23,7 +23,7 @@ export default async function PrecosPage() {
 
   return (
     <MarketingShell isAuthenticated={isAuthenticated}>
-      <PricingSection isAuthenticated={isAuthenticated} />
+      <PricingSection isAuthenticated={isAuthenticated} headingAs="h1" />
     </MarketingShell>
   );
 }

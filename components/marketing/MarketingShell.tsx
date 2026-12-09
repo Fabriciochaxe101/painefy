@@ -1,13 +1,11 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, Menu, Moon, Sun, X } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { ROUTES } from "@/lib/routes";
-import { useTheme } from "@/components/theme/ThemeProvider";
-import { Button, IconButton } from "@/components/ui/Button";
 import { PainefyLogo } from "@/components/ui/Logo";
+import { MarketingNavbar } from "@/components/marketing/MarketingNavbar";
 import { CookieBanner, ManageCookiesButton } from "@/components/legal/CookieBanner";
 
 export function MarketingHeader({
@@ -15,138 +13,7 @@ export function MarketingHeader({
 }: {
   isAuthenticated?: boolean;
 }) {
-  const { theme, toggleTheme } = useTheme();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const navLinks = [
-    { href: ROUTES.recursos, label: "Recursos" },
-    { href: ROUTES.precos, label: "Preços" },
-    { href: ROUTES.docs, label: "Docs" },
-    { href: ROUTES.status, label: "Status" },
-  ];
-
-  return (
-    <header className="sticky top-0 z-30 border-b border-border-default bg-primary/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
-        <Link
-          href={ROUTES.home}
-          onClick={() => setMobileMenuOpen(false)}
-          className="flex shrink-0 items-center gap-2.5"
-        >
-          <PainefyLogo size="sm" />
-          <span className="text-[19px] font-semibold tracking-tight text-text-primary">
-            {BRAND.name}
-          </span>
-        </Link>
-
-        <nav
-          aria-label="Navegação principal"
-          className="hidden items-center gap-6 text-sm font-medium text-text-secondary md:flex"
-        >
-          {navLinks.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="hover:text-text-primary"
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <IconButton
-            size="sm"
-            variant="secondary"
-            label={theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro"}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Moon className="h-4 w-4" />
-            )}
-          </IconButton>
-
-          {isAuthenticated ? (
-            <Link href={ROUTES.painel} className="hidden sm:inline-flex">
-              <Button
-                variant="primary"
-                size="sm"
-                rightIcon={<ArrowRight className="h-4 w-4" />}
-              >
-                Ir para o painel
-              </Button>
-            </Link>
-          ) : (
-            <>
-              <Link href={ROUTES.login}>
-                <Button variant="secondary" size="sm">
-                  Entrar
-                </Button>
-              </Link>
-              <Link href={ROUTES.login} className="hidden sm:inline-flex">
-                <Button variant="primary" size="sm">
-                  Começar grátis
-                </Button>
-              </Link>
-            </>
-          )}
-
-          <IconButton
-            size="sm"
-            variant="secondary"
-            label={mobileMenuOpen ? "Fechar menu" : "Abrir menu"}
-            aria-expanded={mobileMenuOpen}
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="md:hidden"
-          >
-            {mobileMenuOpen ? (
-              <X className="h-4 w-4" />
-            ) : (
-              <Menu className="h-4 w-4" />
-            )}
-          </IconButton>
-        </div>
-      </div>
-
-      {mobileMenuOpen ? (
-        <div className="border-t border-border-default bg-primary px-4 py-4 md:hidden sm:px-6">
-          <nav
-            aria-label="Navegação mobile"
-            className="flex flex-col gap-1"
-          >
-            {navLinks.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-2xl px-3 py-2.5 text-sm font-medium text-text-secondary hover:bg-surface hover:text-text-primary"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-
-          <div className="mt-3 border-t border-border-default pt-3 sm:hidden">
-            <Link
-              href={isAuthenticated ? ROUTES.painel : ROUTES.login}
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              <Button
-                variant="primary"
-                size="sm"
-                fullWidth
-                rightIcon={<ArrowRight className="h-4 w-4" />}
-              >
-                {isAuthenticated ? "Ir para o painel" : "Começar grátis"}
-              </Button>
-            </Link>
-          </div>
-        </div>
-      ) : null}
-    </header>
-  );
+  return <MarketingNavbar isAuthenticated={isAuthenticated} />;
 }
 
 export function MarketingFooter({
