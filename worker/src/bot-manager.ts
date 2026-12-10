@@ -11,6 +11,7 @@ import {
   WORKER_POLL_INTERVALS,
 } from "./consumption.js";
 import { logWorker } from "./logger.js";
+import type { WorkerRuntimeState } from "./runtime-state.js";
 import { reportWorkerError } from "./sentry.js";
 import {
   computeBackoffDelayMs,
@@ -110,10 +111,26 @@ export class ManagedDiscordBotPool {
   private readonly communityToToken = new Map<string, string>();
   private readonly communityMeta = new Map<string, ManagedCommunityEntry>();
   private readonly routingSignatures = new Map<string, string>();
+  private readonly runtimeState: WorkerRuntimeState | null;
   private reconciling = false;
+  private renewingLeases = false;
+  private discordCommunityCount = 0;
+  private telegramCommunityCount = 0;
 
   getRoutingSignatures(): Map<string, string> {
     return this.routingSignatures;
+  }
+
+  getInventoryCounts(): { discord: number; telegram: number; sessions: number } {
+    return {
+      discord: this.discordCommunityCount,
+      telegram: this.telegramCommunityCount,
+      sessions: this.sessions.size,
+    };
+  }
+
+  hasActiveSessions(): boolean {
+    return this.sessions.size > 0;
   }
 
   constructor(params: {
@@ -121,11 +138,13 @@ export class ManagedDiscordBotPool {
     officialToken?: string | null;
     instanceId: string;
     hooks: SessionLifecycleHooks;
+    runtimeState?: WorkerRuntimeState;
   }) {
     this.admin = params.admin;
     this.officialToken = params.officialToken?.trim() || null;
     this.instanceId = params.instanceId;
     this.hooks = params.hooks;
+    this.runtimeState = params.runtimeState ?? null;
   }
 
   getClientForCommunity(communityId: string): Client | null {
@@ -287,14 +306,19 @@ export class ManagedDiscordBotPool {
     this.reconciling = true;
 
     try {
-      const { data: comms } = await this.admin
+      const { data: allComms } = await this.admin
         .from("communities")
         .select(
-          "id, workspace_id, external_id, name, bot_status, discord_bot_mode, bot_application_id, bot_username"
-        )
-        .eq("platform", "discord");
+          "id, workspace_id, platform, external_id, name, bot_status, discord_bot_mode, bot_application_id, bot_username"
+        );
 
-      const commList = (comms ?? []).map((c) => ({
+      const allRows = allComms ?? [];
+      const telegramRows = allRows.filter((c) => c.platform === "telegram");
+      const comms = allRows.filter((c) => c.platform === "discord");
+      this.discordCommunityCount = comms.length;
+      this.telegramCommunityCount = telegramRows.length;
+
+      const commList = comms.map((c) => ({
         id: c.id as string,
         workspace_id: c.workspace_id as string,
         external_id: c.external_id as string,
@@ -418,8 +442,10 @@ export class ManagedDiscordBotPool {
         }
       }
 
-      // Garante sessão oficial ativa mesmo antes de qualquer servidor oficial ser cadastrado
-      if (this.officialToken && !desiredBots.has("official")) {
+      // Repouso inteligente: NÃO abre sessão Discord Gateway quando não há comunidades oficiais ativas,
+      // a menos que DISCORD_KEEP_OFFICIAL_ALWAYS_ON=true seja solicitado explicitamente.
+      const keepOfficialIdle = process.env.DISCORD_KEEP_OFFICIAL_ALWAYS_ON === "true";
+      if (keepOfficialIdle && this.officialToken && !desiredBots.has("official")) {
         desiredBots.set("official", {
           mode: "official",
           token: this.officialToken,
@@ -491,8 +517,42 @@ export class ManagedDiscordBotPool {
           await this.connectSession(session);
         }
       }
+      this.runtimeState?.updateInventory({
+        discord: this.discordCommunityCount,
+        telegram: this.telegramCommunityCount,
+        sessions: this.sessions.size,
+      });
     } finally {
       this.reconciling = false;
+    }
+  }
+
+  /**
+   * Renova apenas os leases dos bots atualmente conectados, sem consultar
+   * novamente `communities` ou `community_secrets`. Zero chamadas quando 0 sessões.
+   */
+  async renewActiveLeases(): Promise<void> {
+    if (this.renewingLeases || this.reconciling || this.sessions.size === 0) return;
+    this.renewingLeases = true;
+    try {
+      for (const [botKey, session] of this.sessions.entries()) {
+        if (session.destroyed) continue;
+        const leaseOk = await this.acquireBotLease(botKey);
+        session.hasLease = leaseOk;
+        if (!leaseOk && session.client) {
+          await this.teardownClientOnly(session);
+          session.status = "offline";
+        } else if (
+          leaseOk &&
+          !session.client &&
+          !session.authFatal &&
+          !session.reconnectTimer
+        ) {
+          await this.connectSession(session);
+        }
+      }
+    } finally {
+      this.renewingLeases = false;
     }
   }
 

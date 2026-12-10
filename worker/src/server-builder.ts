@@ -17,6 +17,10 @@ import { invalidateCommandsCache, syncGuildSlashCommands } from "./commands.js";
 import { emitEvent } from "./events.js";
 import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import type { CommunityTaskQueue } from "./queue.js";
+import {
+  computeJitteredDelayMs,
+  type WorkerRuntimeState,
+} from "./runtime-state.js";
 import { reportWorkerError } from "./sentry.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1110,7 +1114,8 @@ export async function handleTempVoiceStateUpdate(
 export function startServerBuilderExecutor(
   admin: SupabaseClient,
   getClientForCommunity: (communityId: string) => Client | null,
-  queue: CommunityTaskQueue
+  queue: CommunityTaskQueue,
+  runtimeState?: WorkerRuntimeState
 ): void {
   admin
     .channel("discord-worker-server-builder")
@@ -1129,6 +1134,7 @@ export function startServerBuilderExecutor(
           community_id?: string;
         } | null;
         if (!row?.id || (row.platform && row.platform !== "discord")) return;
+        runtimeState?.markActivity();
         const client = row.community_id
           ? getClientForCommunity(row.community_id)
           : null;
@@ -1141,6 +1147,7 @@ export function startServerBuilderExecutor(
       }
     )
     .subscribe((status) => {
+      runtimeState?.realtime.updateStatus("server-builder", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -1152,22 +1159,26 @@ export function startServerBuilderExecutor(
       }
     });
 
-  const scheduleNext = async () => {
-    const hadWork = await scanPendingServerBuilderRuns(
-      admin,
-      getClientForCommunity,
-      queue
-    );
-    const delayMs = computeAdaptivePollDelayMs(
+  const scheduleNext = async (runNow = false) => {
+    const realtimeDegraded = runtimeState ? runtimeState.realtime.isDegraded() : false;
+    const hasDiscord = !runtimeState || runtimeState.activeDiscordCommunities > 0;
+    const hadWork =
+      runNow && (hasDiscord || realtimeDegraded)
+        ? await scanPendingServerBuilderRuns(admin, getClientForCommunity, queue)
+        : false;
+    const baseDelay = computeAdaptivePollDelayMs(
       hadWork,
       WORKER_POLL_INTERVALS.serverBuilderActiveMs,
-      WORKER_POLL_INTERVALS.serverBuilderIdleMs
+      WORKER_POLL_INTERVALS.serverBuilderIdleMs,
+      realtimeDegraded,
+      WORKER_POLL_INTERVALS.serverBuilderActiveMs
     );
+    const delayMs = computeJitteredDelayMs(baseDelay, 0.1);
     const timer = setTimeout(() => {
-      void scheduleNext();
+      void scheduleNext(true);
     }, delayMs);
     timer.unref?.();
   };
 
-  void scheduleNext();
+  void scheduleNext(true);
 }

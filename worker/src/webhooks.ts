@@ -3,6 +3,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
 import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
+import {
+  computeJitteredDelayMs,
+  type WorkerRuntimeState,
+} from "./runtime-state.js";
 import { validateSafeWebhookUrl } from "./ssrf.js";
 
 interface EventRow {
@@ -248,6 +252,17 @@ async function deliverWebhook(
   }
 }
 
+let retryWakeupTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleExactWebhookRetryWakeup(admin: SupabaseClient, delayMs: number): void {
+  if (retryWakeupTimer) return;
+  const timer = setTimeout(() => {
+    retryWakeupTimer = null;
+    void scanPendingDeliveriesAndRecentEvents(admin);
+  }, Math.max(1_000, delayMs + 500));
+  timer.unref?.();
+  retryWakeupTimer = timer;
+}
+
 async function scheduleRetryOrFail(
   admin: SupabaseClient,
   deliveryId: string,
@@ -284,6 +299,8 @@ async function scheduleRetryOrFail(
       last_error: lastError,
     })
     .eq("id", deliveryId);
+
+  scheduleExactWebhookRetryWakeup(admin, delayMs);
 }
 
 async function scanPendingDeliveriesAndRecentEvents(
@@ -363,7 +380,10 @@ async function scanPendingDeliveriesAndRecentEvents(
   return hadWork;
 }
 
-export function startWebhookDispatcher(admin: SupabaseClient): void {
+export function startWebhookDispatcher(
+  admin: SupabaseClient,
+  runtimeState?: WorkerRuntimeState
+): void {
   admin
     .channel("discord-worker-events-webhooks")
     .on(
@@ -375,10 +395,12 @@ export function startWebhookDispatcher(admin: SupabaseClient): void {
       },
       (payload) => {
         const event = payload.new as EventRow;
+        runtimeState?.markActivity();
         void enqueueDeliveriesForEvent(admin, event);
       }
     )
     .subscribe((status) => {
+      runtimeState?.realtime.updateStatus("events-webhooks", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -390,18 +412,26 @@ export function startWebhookDispatcher(admin: SupabaseClient): void {
       }
     });
 
-  const scheduleNext = async () => {
-    const hadWork = await scanPendingDeliveriesAndRecentEvents(admin);
-    const delayMs = computeAdaptivePollDelayMs(
+  const scheduleNext = async (runNow = false) => {
+    const realtimeDegraded = runtimeState ? runtimeState.realtime.isDegraded() : false;
+    const hasCommunities = !runtimeState || runtimeState.activeTotalCommunities > 0;
+    const hadWork =
+      runNow && (hasCommunities || realtimeDegraded)
+        ? await scanPendingDeliveriesAndRecentEvents(admin)
+        : false;
+    const baseDelay = computeAdaptivePollDelayMs(
       hadWork,
       WORKER_POLL_INTERVALS.webhooksActiveMs,
-      WORKER_POLL_INTERVALS.webhooksIdleMs
+      WORKER_POLL_INTERVALS.webhooksIdleMs,
+      realtimeDegraded,
+      WORKER_POLL_INTERVALS.webhooksActiveMs
     );
+    const delayMs = computeJitteredDelayMs(baseDelay, 0.1);
     const timer = setTimeout(() => {
-      void scheduleNext();
+      void scheduleNext(true);
     }, delayMs);
     timer.unref?.();
   };
 
-  void scheduleNext();
+  void scheduleNext(true);
 }

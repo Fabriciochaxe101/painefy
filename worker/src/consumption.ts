@@ -1,27 +1,64 @@
 export const WORKER_POLL_INTERVALS = {
-  reconcileMs: 180_000,
-  lockTtlSeconds: 420,
-  discordOutboxMs: 60_000,
-  slashCommandsMs: 15 * 60_000,
-  telegramOutboxIdleMs: 60_000,
+  // Reconcile fallback: Realtime `communities` + `community_secrets` aciona imediatamente em mudanças reais
+  reconcileMs: 30 * 60_000,
+  reconcileEmptyMs: 15 * 60_000,
+  reconcileRecoveringMs: 60_000,
+
+  // Lock distribuído multi-worker: TTL 360s (6 min failover máx em crash abrupto; release imediato no shutdown),
+  // renovado a cada 240s somente enquanto houver sessões ativas (0 RPCs quando sem comunidades).
+  lockTtlSeconds: 360,
+  leaseRenewalMs: 240_000,
+
+  // Outbox Discord: Realtime INSERT imediato (<200ms); fallback econômico 30m (15s se Realtime degradar)
+  discordOutboxMs: 30 * 60_000,
+  discordOutboxRecoveringMs: 15_000,
+
+  // Slash Commands: Realtime `commands` imediato; conciliação de segurança a cada 60m
+  slashCommandsMs: 60 * 60_000,
+
+  // Outbox Telegram: 5s quando há fila ativa; 30m fallback quando Realtime conectado (15s se degradar)
+  telegramOutboxIdleMs: 30 * 60_000,
   telegramOutboxActiveMs: 5_000,
-  webhooksIdleMs: 120_000,
+  telegramOutboxRecoveringMs: 15_000,
+
+  // Webhooks: Realtime `events` INSERT + agendamento de retry exato em memória; fallback 30m (15s com retries/degradado)
+  webhooksIdleMs: 30 * 60_000,
   webhooksActiveMs: 15_000,
-  serverBuilderIdleMs: 120_000,
+
+  // Server Builder: Realtime `blueprint_runs` imediato; fallback 30m idle (10s com execuções ativas)
+  serverBuilderIdleMs: 30 * 60_000,
   serverBuilderActiveMs: 10_000,
-  telegramCaptchasMs: 120_000,
-  heartbeatMs: 120_000,
-  healthAuditMs: 15 * 60_000,
+
+  // Captchas Telegram: varredura a cada 15m e somente quando existem comunidades Telegram
+  telegramCaptchasMs: 15 * 60_000,
+
+  // Heartbeat no banco: só escreve em mudança operacional ou após 15m (arquivo local segue atualizado em 60s)
+  heartbeatDbMaxAgeMs: 15 * 60_000,
+  heartbeatLocalFileMs: 60_000,
+  heartbeatMs: 15 * 60_000,
+
+  // Auditoria de saúde: 60m em comunidades ociosas (Gateway/Realtime já notificam quedas em tempo real)
+  // e pula escritas no banco quando estado não mudou
+  healthAuditMs: 60 * 60_000,
+
+  // Limpeza de sessões expiradas de fluxos (60m) e retenção diária (24h)
   flowPurgeMs: 60 * 60_000,
+
+  // Loteamento de telemetria não crítica (contadores de gateway e last_event_at)
   gatewayCounterFlushMs: 30_000,
+  lastEventFlushMs: 30_000,
 } as const;
 
 export function computeAdaptivePollDelayMs(
   hadWork: boolean,
   activeMs: number,
-  idleMs: number
+  idleMs: number,
+  realtimeDegraded = false,
+  recoveringMs = activeMs
 ): number {
-  return hadWork ? activeMs : idleMs;
+  if (hadWork) return activeMs;
+  if (realtimeDegraded) return recoveringMs;
+  return idleMs;
 }
 
 export function extractCommunityRoutingSignature(

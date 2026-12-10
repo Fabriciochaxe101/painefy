@@ -7,10 +7,16 @@ import {
   type Guild,
   type User,
 } from "discord.js";
+import { workerCaches } from "./cache.js";
 import { WORKER_POLL_INTERVALS } from "./consumption.js";
 import { emitEvent } from "./events.js";
 import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import type { CommunityTaskQueue } from "./queue.js";
+import {
+  computeJitteredDelayMs,
+  type WorkerRuntimeState,
+} from "./runtime-state.js";
+import { evaluateWorkerAutomationConditions } from "./shared-events.js";
 import { validateSafeWebhookUrl } from "./ssrf.js";
 import { triggerTelegramOutboxDrain } from "./telegram-outbox.js";
 
@@ -64,61 +70,32 @@ interface EventRow {
   payload: Record<string, unknown>;
 }
 
-const URL_REGEX = /https?:\/\/([^\s/]+)/gi;
 const spamTracker = new Map<string, Array<{ text: string; ts: number }>>();
-
-function hasDisallowedLink(text: string, allowedDomains: string[]): boolean {
-  const matches = Array.from(text.matchAll(URL_REGEX));
-  if (matches.length === 0) return false;
-  const allowed = allowedDomains
-    .map((d) => d.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowed.length === 0) return true;
-
-  return matches.some((m) => {
-    const host = (m[1] ?? "").toLowerCase();
-    return !allowed.some((a) => host === a || host.endsWith(`.${a}`));
-  });
-}
 
 function matchesConditions(
   event: EventRow,
   conditions: Record<string, unknown>
 ): boolean {
-  const kind = String(conditions.kind ?? "");
-  const content = String(event.payload.content ?? "");
-
-  if (kind === "anti_link") {
-    const allowed = Array.isArray(conditions.allowed_domains)
-      ? (conditions.allowed_domains as string[])
-      : [];
-    return hasDisallowedLink(content, allowed);
-  }
-
-  if (kind === "anti_spam") {
-    const userId = String(event.payload.external_user_id ?? "");
-    if (!userId || !content) return false;
-    const windowSec = Number(conditions.window_seconds ?? 10);
-    const threshold = Number(conditions.repeat_count ?? 4);
-    const key = `${event.community_id ?? event.workspace_id}:${userId}`;
-    const now = Date.now();
-    const history = (spamTracker.get(key) ?? []).filter(
-      (x) => now - x.ts <= windowSec * 1000
-    );
-    history.push({ text: content.trim().toLowerCase(), ts: now });
-    spamTracker.set(key, history);
-    const sameCount = history.filter(
-      (x) => x.text === content.trim().toLowerCase()
-    ).length;
-    return sameCount >= threshold || history.length >= threshold + 2;
-  }
-
-  if (kind === "contains_text") {
-    const needle = String(conditions.text ?? "").trim().toLowerCase();
-    return Boolean(needle && content.toLowerCase().includes(needle));
-  }
-
-  return true;
+  return evaluateWorkerAutomationConditions(
+    {
+      workspaceId: event.workspace_id,
+      communityId: event.community_id ?? event.workspace_id,
+      actor: {
+        externalUserId:
+          typeof event.payload.external_user_id === "string"
+            ? event.payload.external_user_id
+            : undefined,
+      },
+      message: {
+        content:
+          typeof event.payload.content === "string"
+            ? event.payload.content
+            : "",
+      },
+    },
+    conditions,
+    spamTracker
+  );
 }
 
 async function runDiscordAutomation(
@@ -444,7 +421,8 @@ async function expirePendingTelegramCaptchas(
 export function startAutomationEngine(
   admin: SupabaseClient,
   getClientForCommunity: (communityId: string) => Client | null,
-  queue: CommunityTaskQueue
+  queue: CommunityTaskQueue,
+  runtimeState?: WorkerRuntimeState
 ): void {
   admin
     .channel("discord-worker-automations-events")
@@ -465,18 +443,27 @@ export function startAutomationEngine(
           return;
         }
 
+        runtimeState?.markActivity();
+
         const client = event.community_id
           ? getClientForCommunity(event.community_id)
           : null;
 
-        const { data: autos } = await admin
-          .from("automations")
-          .select("*")
-          .eq("workspace_id", event.workspace_id)
-          .eq("trigger_event", event.type)
-          .eq("enabled", true);
+        const cacheKey = `${event.workspace_id}:${event.type}`;
+        const autos = await workerCaches.automations.getOrLoad(
+          cacheKey,
+          async () => {
+            const { data } = await admin
+              .from("automations")
+              .select("*")
+              .eq("workspace_id", event.workspace_id)
+              .eq("trigger_event", event.type)
+              .eq("enabled", true);
+            return (data ?? []) as Array<Record<string, unknown>>;
+          }
+        );
 
-        for (const auto of (autos ?? []) as AutomationRow[]) {
+        for (const auto of autos as unknown as AutomationRow[]) {
           if (
             auto.community_id &&
             event.community_id &&
@@ -491,6 +478,7 @@ export function startAutomationEngine(
       }
     )
     .subscribe((status) => {
+      runtimeState?.realtime.updateStatus("automations-events", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -502,8 +490,18 @@ export function startAutomationEngine(
       }
     });
 
-  const timer = setInterval(() => {
-    void expirePendingTelegramCaptchas(admin);
-  }, WORKER_POLL_INTERVALS.telegramCaptchasMs);
-  timer.unref?.();
+  const scheduleCaptchaSweep = () => {
+    const delayMs = computeJitteredDelayMs(
+      WORKER_POLL_INTERVALS.telegramCaptchasMs,
+      0.1
+    );
+    const timer = setTimeout(async () => {
+      if (!runtimeState || runtimeState.activeTelegramCommunities > 0) {
+        await expirePendingTelegramCaptchas(admin).catch(() => {});
+      }
+      scheduleCaptchaSweep();
+    }, delayMs);
+    timer.unref?.();
+  };
+  scheduleCaptchaSweep();
 }

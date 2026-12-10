@@ -14,6 +14,7 @@ import {
 import { formatDiscordError } from "./errors.js";
 import { emitEvent } from "./events.js";
 import { tryHandleDiscordFlowSlashCommand } from "./flows.js";
+import { workerCaches, WorkerSmartCache } from "./cache.js";
 import { normalizeGuildMember, upsertDiscordIdentity } from "./members.js";
 import type { CommunityTaskQueue } from "./queue.js";
 
@@ -190,16 +191,17 @@ export function buildDiscordCommandReplyPayload(cmd: CachedCommand): {
   return payload;
 }
 
-const COMMANDS_CACHE_TTL_MS = 30_000;
-const commandsCache = new Map<
-  string,
-  { expiresAt: number; commands: CachedCommand[] }
->();
+const COMMANDS_CACHE_TTL_MS = 5 * 60_000;
+const commandsCache = new WorkerSmartCache<CachedCommand[]>({
+  name: "worker:commands",
+  maxEntries: 500,
+  defaultTtlMs: COMMANDS_CACHE_TTL_MS,
+});
 const lastSlashFingerprint = new Map<string, string>();
 
 export function invalidateCommandsCache(communityId?: string): void {
   if (communityId) {
-    commandsCache.delete(communityId);
+    commandsCache.invalidate(communityId);
     return;
   }
   commandsCache.clear();
@@ -209,34 +211,24 @@ export async function getEnabledDiscordCommands(
   admin: SupabaseClient,
   communityId: string
 ): Promise<CachedCommand[]> {
-  const now = Date.now();
-  const cached = commandsCache.get(communityId);
-  if (cached && cached.expiresAt > now) {
-    return cached.commands;
-  }
+  return commandsCache.getOrLoad(communityId, async () => {
+    const { data, error } = await admin
+      .from("commands")
+      .select("*")
+      .eq("community_id", communityId)
+      .eq("enabled", true)
+      .in("platform_scope", ["all", "discord"]);
 
-  const { data, error } = await admin
-    .from("commands")
-    .select("*")
-    .eq("community_id", communityId)
-    .eq("enabled", true)
-    .in("platform_scope", ["all", "discord"]);
+    if (error) {
+      console.error(
+        `[Worker] Erro ao buscar comandos da comunidade ${communityId}:`,
+        error.message
+      );
+      return [];
+    }
 
-  if (error) {
-    console.error(
-      `[Worker] Erro ao buscar comandos da comunidade ${communityId}:`,
-      error.message
-    );
-    return cached?.commands ?? [];
-  }
-
-  const list = (data ?? []) as CachedCommand[];
-  commandsCache.set(communityId, {
-    expiresAt: now + COMMANDS_CACHE_TTL_MS,
-    commands: list,
+    return (data ?? []) as CachedCommand[];
   });
-
-  return list;
 }
 
 /**
@@ -302,15 +294,22 @@ export async function syncGuildSlashCommands(
 
   if (options?.forceRefresh) {
     invalidateCommandsCache(community.id);
+    workerCaches.flowTriggers.invalidate(
+      `${community.workspace_id}:${community.id}`
+    );
   }
-  const [commands, { data: flowTriggers }] = await Promise.all([
+  const flowCacheKey = `${community.workspace_id}:${community.id}`;
+  const [commands, flowTriggers] = await Promise.all([
     getEnabledDiscordCommands(admin, community.id),
-    admin
-      .from("flows")
-      .select("nome, gatilho")
-      .eq("workspace_id", community.workspace_id)
-      .eq("status", "ativo")
-      .or(`community_id.eq.${community.id},community_id.is.null`),
+    workerCaches.flowTriggers.getOrLoad(flowCacheKey, async () => {
+      const { data } = await admin
+        .from("flows")
+        .select("nome, gatilho")
+        .eq("workspace_id", community.workspace_id)
+        .eq("status", "ativo")
+        .or(`community_id.eq.${community.id},community_id.is.null`);
+      return (data ?? []) as Array<{ nome: string; gatilho: unknown }>;
+    }),
   ]);
 
   const cmdMap = new Map<string, { name: string; description: string }>();

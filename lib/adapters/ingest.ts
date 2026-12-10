@@ -2,6 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NormalizedInboundMessage } from "@/lib/adapters/types";
 import type { Command } from "@/lib/types/database";
 import { emitEvent } from "@/lib/events";
+import {
+  buildEventPayloadFromNormalized,
+  createNormalizedPlatformEvent,
+} from "@/lib/events/pipeline";
 import { canMonitorNewMemberInWorkspace } from "@/lib/billing/usage";
 
 const commandCooldowns = new Map<string, number>();
@@ -189,22 +193,42 @@ export async function ingestInboundMessage(
     })
     .eq("id", communityId);
 
+  const eventType = isEdited ? "message.updated" : "message.created";
+  const normalizedEvent = createNormalizedPlatformEvent({
+    platform: msg.platform,
+    workspaceId,
+    communityId,
+    type: eventType,
+    occurredAt: msg.createdAt,
+    actor: {
+      externalUserId: msg.externalUserId,
+      identityId,
+      username: msg.username ?? undefined,
+      displayName: msg.displayName ?? undefined,
+      isBot: Boolean(msg.authorIsBot),
+    },
+    channel: {
+      channelId: channel.id,
+      externalChannelId: msg.channelExternalId,
+      threadExternalId: msg.threadExternalId ?? null,
+    },
+    message: {
+      messageId: insertedMessage.id,
+      externalMessageId: msg.externalMessageId,
+      content: msg.content,
+      direction: "in",
+    },
+    metadata: {
+      person_id: personId,
+      edited_at: msg.editedAt ?? null,
+    },
+  });
+
   await emitEvent(admin, {
     workspaceId,
     communityId,
-    type: isEdited ? "message.updated" : "message.created",
-    payload: {
-      message_id: insertedMessage.id,
-      channel_id: channel.id,
-      identity_id: identityId,
-      person_id: personId,
-      platform: msg.platform,
-      direction: "in",
-      content: msg.content,
-      external_message_id: msg.externalMessageId,
-      external_user_id: msg.externalUserId,
-      edited_at: msg.editedAt ?? null,
-    },
+    type: eventType,
+    payload: buildEventPayloadFromNormalized(normalizedEvent),
   });
 
   // 5. Verifica comandos habilitados (apenas para mensagens novas; não re-dispara em edição)

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Client, GuildMember, PartialGuildMember, User } from "discord.js";
+import { workerCaches } from "./cache.js";
 import { emitEvent } from "./events.js";
 import {
   getRemainingMemberMonitoringSlots,
@@ -56,15 +57,45 @@ export async function upsertDiscordIdentity(
   community: { id: string; workspace_id: string },
   input: DiscordMemberInput
 ): Promise<string | null> {
-  const { data: existingIdentity } = await admin
-    .from("identities")
-    .select("id, person_id")
-    .eq("community_id", community.id)
-    .eq("external_user_id", input.externalUserId)
-    .maybeSingle();
+  const cacheKey = `${community.id}:${input.externalUserId}`;
+  const nowMs = Date.now();
+  const cached = workerCaches.identities.get(cacheKey, nowMs);
 
-  if (existingIdentity) {
-    const [{ error: idErr }, { error: pErr }] = await Promise.all([
+  if (
+    cached &&
+    cached.username === input.username &&
+    cached.displayName === input.displayName &&
+    cached.avatarUrl === input.avatarUrl &&
+    nowMs - cached.lastSyncedAtMs < 5 * 60_000
+  ) {
+    return cached.identityId;
+  }
+
+  let existingId = cached?.identityId ?? null;
+  let existingPersonId = cached?.personId ?? null;
+
+  if (!existingId || !existingPersonId) {
+    const { data: existingIdentity } = await admin
+      .from("identities")
+      .select("id, person_id")
+      .eq("community_id", community.id)
+      .eq("external_user_id", input.externalUserId)
+      .maybeSingle();
+
+    if (existingIdentity) {
+      existingId = existingIdentity.id;
+      existingPersonId = existingIdentity.person_id;
+    }
+  }
+
+  if (existingId && existingPersonId) {
+    const profileChanged =
+      !cached ||
+      cached.username !== input.username ||
+      cached.displayName !== input.displayName ||
+      cached.avatarUrl !== input.avatarUrl;
+
+    const updates: Array<PromiseLike<{ error: { message: string } | null }>> = [
       admin
         .from("identities")
         .update({
@@ -72,30 +103,45 @@ export async function upsertDiscordIdentity(
           avatar_url: input.avatarUrl,
           last_seen_at: input.lastSeenAt,
         })
-        .eq("id", existingIdentity.id),
-      admin
-        .from("people")
-        .update({
-          display_name: input.displayName,
-          avatar_url: input.avatarUrl,
-        })
-        .eq("id", existingIdentity.person_id),
-    ]);
+        .eq("id", existingId),
+    ];
 
-    if (idErr) {
+    if (profileChanged) {
+      updates.push(
+        admin
+          .from("people")
+          .update({
+            display_name: input.displayName,
+            avatar_url: input.avatarUrl,
+          })
+          .eq("id", existingPersonId)
+      );
+    }
+
+    const results = await Promise.all(updates);
+    if (results[0]?.error) {
       console.warn(
         `[Worker] Falha ao atualizar identidade ${input.externalUserId}:`,
-        idErr.message
+        results[0].error.message
       );
     }
-    if (pErr) {
+    if (results[1]?.error) {
       console.warn(
-        `[Worker] Falha ao atualizar pessoa ${existingIdentity.person_id}:`,
-        pErr.message
+        `[Worker] Falha ao atualizar pessoa ${existingPersonId}:`,
+        results[1].error.message
       );
     }
 
-    return existingIdentity.id;
+    workerCaches.identities.set(cacheKey, {
+      identityId: existingId,
+      personId: existingPersonId,
+      username: input.username,
+      displayName: input.displayName,
+      avatarUrl: input.avatarUrl,
+      lastSyncedAtMs: nowMs,
+    });
+
+    return existingId;
   }
 
   // Verifica capacidade contratada sem expulsar nem modificar o servidor Discord

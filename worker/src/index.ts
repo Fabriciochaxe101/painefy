@@ -19,10 +19,18 @@ import {
 } from "./commands.js";
 import { emitEvent } from "./events.js";
 import {
+  flushCommunityLastEvents,
   handleDiscordMessageBulkDelete,
   handleDiscordMessageCreate,
   handleDiscordMessageUpdate,
 } from "./ingest.js";
+import { BoundedBatchProcessor } from "./batcher.js";
+import { workerCaches } from "./cache.js";
+import { createInstrumentedWorkerAdmin, workerMetrics } from "./metrics.js";
+import {
+  computeJitteredDelayMs,
+  WorkerRuntimeState,
+} from "./runtime-state.js";
 import {
   handleGuildMemberRemove,
   handleGuildMemberUpsert,
@@ -46,7 +54,10 @@ import {
   handleTempVoiceStateUpdate,
   startServerBuilderExecutor,
 } from "./server-builder.js";
-import { startTelegramOutboxProcessor } from "./telegram-outbox.js";
+import {
+  notifyTelegramOutboxPending,
+  startTelegramOutboxProcessor,
+} from "./telegram-outbox.js";
 import { startWebhookDispatcher } from "./webhooks.js";
 import {
   GatewayEventCounterBuffer,
@@ -74,10 +85,12 @@ if (!parsedEnv.success) {
 
 const env = parsedEnv.data;
 
-const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+const rawAdmin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
+const admin = createInstrumentedWorkerAdmin(rawAdmin, workerMetrics);
+const runtimeState = new WorkerRuntimeState();
 const queue = new CommunityTaskQueue();
 const inFlightOutbox = new Set<string>();
 const WORKER_INSTANCE_ID = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -258,24 +271,45 @@ async function syncGuildInSupabase(
   }
 }
 
-const gatewayCounterBuffer = new GatewayEventCounterBuffer();
+const gatewayCounterBatcher = new BoundedBatchProcessor<number>({
+  name: "worker:gateway-counters",
+  maxBatchSize: 50,
+  maxWaitMs: WORKER_POLL_INTERVALS.gatewayCounterFlushMs,
+  maxBufferedKeys: 500,
+  maxRetries: 2,
+  merge: (a, b) => a + b,
+  onFlush: async (items) => {
+    const results = await Promise.allSettled(
+      items.map((item) =>
+        admin.rpc("increment_bot_health_counter", {
+          p_community_id: item.key,
+          p_events_delta: item.value,
+        })
+      )
+    );
+    const firstErr = results.find((r) => r.status === "rejected");
+    if (firstErr && firstErr.status === "rejected") {
+      throw firstErr.reason;
+    }
+  },
+  onError: (err, dropped) => {
+    logWorker(
+      "warn",
+      "Worker Metrics",
+      `Falha ao enviar contadores em lote (${dropped} descartados): ${err instanceof Error ? err.message : String(err)}`,
+      undefined,
+      "gateway_counter_flush_err"
+    );
+  },
+});
 
 function recordGatewayEventCounter(communityId: string) {
-  gatewayCounterBuffer.increment(communityId, 1);
+  runtimeState.markActivity();
+  gatewayCounterBatcher.enqueue(communityId, 1);
 }
 
 async function flushGatewayEventCounters(): Promise<void> {
-  const pending = gatewayCounterBuffer.drain();
-  if (pending.length === 0) return;
-
-  await Promise.allSettled(
-    pending.map((item) =>
-      admin.rpc("increment_bot_health_counter", {
-        p_community_id: item.communityId,
-        p_events_delta: item.delta,
-      })
-    )
-  );
+  await gatewayCounterBatcher.shutdownFlush();
 }
 
 function bindClientEventHandlers(
@@ -612,6 +646,7 @@ botPool = new ManagedDiscordBotPool({
   admin,
   officialToken: env.DISCORD_BOT_TOKEN,
   instanceId: WORKER_INSTANCE_ID,
+  runtimeState,
   hooks: {
     onGuildReady: async (session, guild) => {
       await syncGuildInSupabase(session, guild);
@@ -683,14 +718,26 @@ function scheduleReconcile(delayMs = 1_500) {
 async function bootstrap() {
   await botPool.reconcile();
 
-  // Escuta alterações em communities e community_secrets para ligar/atualizar/remover bots próprios em tempo real,
-  // ignorando updates apenas de telemetria (last_health_check_at / last_event_at) para evitar loop Realtime CDC.
+  // Escuta alterações em communities, community_secrets, automations, flows e ai_settings em 1 canal multiplexado.
+  // Ignora updates puramente de telemetria (last_health_check_at / last_event_at) para evitar loop Realtime CDC.
   admin
     .channel("discord-worker-bots-sync")
     .on(
       "postgres_changes",
       { event: "*", schema: "public", table: "communities" },
       (payload) => {
+        const row = (payload.new ?? payload.old) as {
+          id?: string;
+          workspace_id?: string;
+          external_id?: string;
+        } | null;
+        if (row?.external_id) {
+          workerCaches.communitiesByGuild.invalidate(`discord:${row.external_id}`);
+        }
+        if (row?.workspace_id) {
+          workerCaches.aiPrecheck.invalidateByPrefix(`${row.workspace_id}:`);
+        }
+
         const shouldReconcile = shouldTriggerReconcileFromCommunityEvent({
           eventType: payload.eventType,
           newRow: (payload.new as Record<string, unknown> | null) ?? null,
@@ -706,10 +753,36 @@ async function bootstrap() {
       "postgres_changes",
       { event: "*", schema: "public", table: "community_secrets" },
       () => {
+        workerCaches.communitiesByGuild.clear();
         scheduleReconcile();
       }
     )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "automations" },
+      (payload) => {
+        const row = (payload.new ?? payload.old) as { workspace_id?: string } | null;
+        if (row?.workspace_id) {
+          workerCaches.automations.invalidateByPrefix(`${row.workspace_id}:`);
+        } else {
+          workerCaches.automations.clear();
+        }
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "flows" },
+      (payload) => {
+        const row = (payload.new ?? payload.old) as { workspace_id?: string } | null;
+        if (row?.workspace_id) {
+          workerCaches.flowTriggers.invalidateByPrefix(`${row.workspace_id}:`);
+        } else {
+          workerCaches.flowTriggers.clear();
+        }
+      }
+    )
     .subscribe((status) => {
+      runtimeState.realtime.updateStatus("bots-sync", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -721,7 +794,7 @@ async function bootstrap() {
       }
     });
 
-  // Escuta novos itens na fila outbox via Supabase Realtime
+  // Escuta novos itens na fila outbox (Discord e Telegram) via Supabase Realtime
   admin
     .channel("discord-worker-outbox")
     .on(
@@ -733,10 +806,26 @@ async function bootstrap() {
         filter: "status=eq.pending",
       },
       () => {
+        runtimeState.markActivity();
         void flushPendingOutbox();
+        void notifyTelegramOutboxPending(admin);
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "outbox",
+        filter: "status=eq.pending",
+      },
+      () => {
+        void flushPendingOutbox();
+        void notifyTelegramOutboxPending(admin);
       }
     )
     .subscribe((status) => {
+      runtimeState.realtime.updateStatus("outbox", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -782,6 +871,7 @@ async function bootstrap() {
       }
     )
     .subscribe((status) => {
+      runtimeState.realtime.updateStatus("commands", status);
       if (shouldEmitRealtimeStatusLog(status)) {
         logWorker(
           status === "CHANNEL_ERROR" || status === "TIMED_OUT" ? "warn" : "info",
@@ -793,56 +883,124 @@ async function bootstrap() {
       }
     });
 
-  await flushPendingOutbox();
+  if (runtimeState.activeDiscordCommunities > 0) {
+    await flushPendingOutbox();
+  }
 
-  const gatewayCounterTimer = setInterval(() => {
-    void flushGatewayEventCounters();
-  }, WORKER_POLL_INTERVALS.gatewayCounterFlushMs);
-  gatewayCounterTimer.unref?.();
+  // Loop de reconciliação adaptativo + jitter (suspende trabalho pesado se sem comunidades, acelera se Realtime degradar)
+  const scheduleNextReconcile = () => {
+    const mode = runtimeState.getOperationalMode();
+    const baseMs =
+      mode === "recovering"
+        ? WORKER_POLL_INTERVALS.reconcileRecoveringMs
+        : mode === "empty"
+          ? WORKER_POLL_INTERVALS.reconcileEmptyMs
+          : WORKER_POLL_INTERVALS.reconcileMs;
+    const delayMs = computeJitteredDelayMs(baseMs, 0.1);
+    const t = setTimeout(async () => {
+      await botPool.reconcile().catch(() => {});
+      scheduleNextReconcile();
+    }, delayMs);
+    t.unref?.();
+  };
+  scheduleNextReconcile();
 
-  const reconcileTimer = setInterval(() => {
-    void botPool.reconcile();
-  }, WORKER_POLL_INTERVALS.reconcileMs);
-  reconcileTimer.unref?.();
+  // Renovação leve apenas de leases ativos (0 chamadas quando 0 sessões Discord conectadas)
+  const scheduleNextLeaseRenewal = () => {
+    const delayMs = computeJitteredDelayMs(
+      WORKER_POLL_INTERVALS.leaseRenewalMs,
+      0.08
+    );
+    const t = setTimeout(async () => {
+      if (botPool.hasActiveSessions()) {
+        await botPool.renewActiveLeases().catch(() => {});
+      }
+      scheduleNextLeaseRenewal();
+    }, delayMs);
+    t.unref?.();
+  };
+  scheduleNextLeaseRenewal();
 
-  const outboxTimer = setInterval(() => {
-    void flushPendingOutbox();
-  }, WORKER_POLL_INTERVALS.discordOutboxMs);
-  outboxTimer.unref?.();
+  // Fallback econômico de outbox Discord (Realtime garante envio imediato; fallback apenas recuperação)
+  const scheduleNextOutboxFallback = () => {
+    const realtimeDegraded = runtimeState.realtime.isDegraded();
+    const baseMs = realtimeDegraded
+      ? WORKER_POLL_INTERVALS.discordOutboxRecoveringMs
+      : WORKER_POLL_INTERVALS.discordOutboxMs;
+    const delayMs = computeJitteredDelayMs(baseMs, 0.1);
+    const t = setTimeout(async () => {
+      if (runtimeState.activeDiscordCommunities > 0 || realtimeDegraded) {
+        await flushPendingOutbox().catch(() => {});
+      }
+      scheduleNextOutboxFallback();
+    }, delayMs);
+    t.unref?.();
+  };
+  scheduleNextOutboxFallback();
 
-  const slashSyncTimer = setInterval(() => {
-    for (const snap of botPool.getSessionsSnapshot()) {
-      for (const commId of snap.communityIds) {
-        const c = botPool.getClientForCommunity(commId);
-        const token = botPool.getTokenForCommunity(commId);
-        const meta = botPool.getCommunityMeta(commId);
-        if (c?.isReady() && meta) {
-          void syncGuildSlashCommands(admin, c, queue, meta.external_id, token, {
-            forceRefresh: false,
-          });
+  // Reconciliação de segurança dos Slash Commands (60m + jitter; 0 chamadas quando 0 comunidades)
+  const scheduleNextSlashSync = () => {
+    const delayMs = computeJitteredDelayMs(
+      WORKER_POLL_INTERVALS.slashCommandsMs,
+      0.1
+    );
+    const t = setTimeout(() => {
+      for (const snap of botPool.getSessionsSnapshot()) {
+        for (const commId of snap.communityIds) {
+          const c = botPool.getClientForCommunity(commId);
+          const token = botPool.getTokenForCommunity(commId);
+          const meta = botPool.getCommunityMeta(commId);
+          if (c?.isReady() && meta) {
+            void syncGuildSlashCommands(admin, c, queue, meta.external_id, token, {
+              forceRefresh: false,
+            });
+          }
         }
       }
-    }
-  }, WORKER_POLL_INTERVALS.slashCommandsMs);
-  slashSyncTimer.unref?.();
+      scheduleNextSlashSync();
+    }, delayMs);
+    t.unref?.();
+  };
+  scheduleNextSlashSync();
 
-  startWebhookDispatcher(admin);
-  startAutomationEngine(admin, (cid) => botPool.getClientForCommunity(cid), queue);
+  const metricsIntervalMs = Number(process.env.WORKER_METRICS_INTERVAL_MS ?? 0);
+  if (Number.isFinite(metricsIntervalMs) && metricsIntervalMs >= 10_000) {
+    const mt = setInterval(() => {
+      logWorker("info", "Worker Metrics", "Resumo operacional Supabase", {
+        mode: runtimeState.getOperationalMode(),
+        inventory: botPool.getInventoryCounts(),
+        metrics: workerMetrics.getSnapshot(),
+      });
+    }, metricsIntervalMs);
+    mt.unref?.();
+  }
+
+  startWebhookDispatcher(admin, runtimeState);
+  startAutomationEngine(
+    admin,
+    (cid) => botPool.getClientForCommunity(cid),
+    queue,
+    runtimeState
+  );
   startServerBuilderExecutor(
     admin,
     (cid) => botPool.getClientForCommunity(cid),
-    queue
+    queue,
+    runtimeState
   );
   startAiSummaryScheduler(admin);
-  startTelegramOutboxProcessor(admin);
-  startWorkerHealthMonitor(admin, botPool);
+  startTelegramOutboxProcessor(admin, runtimeState);
+  startWorkerHealthMonitor(admin, botPool, runtimeState);
   startDailyRetentionJob(admin);
 }
 
 async function shutdown() {
   logWorker("info", "Worker", "Encerrando worker Multi-Bot Discord...");
   try {
-    await flushGatewayEventCounters();
+    await Promise.allSettled([
+      flushGatewayEventCounters(),
+      flushCommunityLastEvents(admin),
+    ]);
     await botPool.shutdownAll();
     await admin
       .from("worker_heartbeats")

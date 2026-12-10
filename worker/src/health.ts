@@ -7,6 +7,10 @@ import type { ManagedDiscordBotPool } from "./bot-manager.js";
 import { WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
 import { logWorker } from "./logger.js";
+import {
+  computeJitteredDelayMs,
+  type WorkerRuntimeState,
+} from "./runtime-state.js";
 
 export interface HealthIssueRecord {
   code: string;
@@ -262,33 +266,10 @@ async function emitDeduplicatedWorkerNotification(
   }
 }
 
-async function writeHeartbeat(
-  admin: SupabaseClient,
-  pool: ManagedDiscordBotPool
-) {
-  const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
-  const sessions = pool.getSessionsSnapshot();
-  const readyCount = pool.getAnyReadyCount();
+let lastDbHeartbeatDigest = "";
+let lastDbHeartbeatAtMs = 0;
 
-  await admin.from("worker_heartbeats").upsert(
-    {
-      id: "discord-main",
-      worker_name: "Discord Multi-Bot & Queue Worker",
-      status:
-        sessions.length === 0 || readyCount > 0 ? "online" : "degraded",
-      last_seen_at: new Date().toISOString(),
-      metadata: {
-        guilds: pool.getTotalReadyGuildsCount(),
-        wsPingMs: pool.getAverageWsPingMs(),
-        activeBotSessions: sessions.length,
-        readyBotSessions: readyCount,
-        memoryMb: memMb,
-        uptimeSec: Math.round(process.uptime()),
-      },
-    },
-    { onConflict: "id" }
-  );
-
+function writeLocalAliveFile(): void {
   try {
     const hbFile =
       process.env.WORKER_HEARTBEAT_FILE?.trim() ||
@@ -299,10 +280,71 @@ async function writeHeartbeat(
   }
 }
 
+async function writeHeartbeat(
+  admin: SupabaseClient,
+  pool: ManagedDiscordBotPool,
+  force = false
+): Promise<boolean> {
+  writeLocalAliveFile();
+
+  const nowMs = Date.now();
+  const sessions = pool.getSessionsSnapshot();
+  const readyCount = pool.getAnyReadyCount();
+  const guilds = pool.getTotalReadyGuildsCount();
+  const status = sessions.length === 0 || readyCount > 0 ? "online" : "degraded";
+  const digest = `${status}|${guilds}|${sessions.length}|${readyCount}`;
+
+  if (
+    !force &&
+    digest === lastDbHeartbeatDigest &&
+    nowMs - lastDbHeartbeatAtMs < WORKER_POLL_INTERVALS.heartbeatDbMaxAgeMs
+  ) {
+    return false;
+  }
+
+  const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+  await admin.from("worker_heartbeats").upsert(
+    {
+      id: "discord-main",
+      worker_name: "Discord Multi-Bot & Queue Worker",
+      status,
+      last_seen_at: new Date(nowMs).toISOString(),
+      metadata: {
+        guilds,
+        wsPingMs: pool.getAverageWsPingMs(),
+        activeBotSessions: sessions.length,
+        readyBotSessions: readyCount,
+        memoryMb: memMb,
+        uptimeSec: Math.round(process.uptime()),
+      },
+    },
+    { onConflict: "id" }
+  );
+
+  lastDbHeartbeatDigest = digest;
+  lastDbHeartbeatAtMs = nowMs;
+  return true;
+}
+
+const lastHealthDigestByCommunity = new Map<
+  string,
+  { digest: string; updatedAtMs: number }
+>();
+
+function computeIssuesDigest(issues: HealthIssueRecord[]): string {
+  if (issues.length === 0) return "";
+  return issues.map((i) => `${i.code}:${i.severity}:${i.message}`).join("|");
+}
+
 async function runPeriodicHealthAudit(
   admin: SupabaseClient,
-  pool: ManagedDiscordBotPool
+  pool: ManagedDiscordBotPool,
+  runtimeState?: WorkerRuntimeState
 ) {
+  if (runtimeState && runtimeState.activeTotalCommunities === 0) {
+    return;
+  }
+
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const sessionMap = new Map(
@@ -318,7 +360,11 @@ async function runPeriodicHealthAudit(
       "id, workspace_id, platform, external_id, name, bot_status, bot_offline_since, discord_bot_mode, bot_username, bot_application_id"
     );
 
-  for (const comm of communities ?? []) {
+  if (!communities || communities.length === 0) {
+    return;
+  }
+
+  for (const comm of communities) {
     if (comm.platform === "discord") {
       const client = pool.getClientForCommunity(comm.id as string);
       const sessionSnap = sessionMap.get(comm.id as string);
@@ -400,42 +446,49 @@ async function runPeriodicHealthAudit(
       );
       const nextStatus = hasCritical ? "error" : "online";
       const offlineSince = hasCritical ? comm.bot_offline_since ?? nowIso : null;
+      const digest = `${nextStatus}|${hasPermMissing ? "perms" : "ok"}|${computeIssuesDigest(issues)}`;
+      const prevHealth = lastHealthDigestByCommunity.get(comm.id as string);
+      const changed = !prevHealth || prevHealth.digest !== digest || comm.bot_status !== nextStatus;
+      const stale = !prevHealth || now - prevHealth.updatedAtMs >= WORKER_POLL_INTERVALS.healthAuditMs;
 
-      await admin
-        .from("communities")
-        .update({
-          bot_status: nextStatus,
-          health_issues: issues,
-          last_health_check_at: nowIso,
-          bot_offline_since: offlineSince,
-        })
-        .eq("id", comm.id);
+      if (changed || stale) {
+        await admin
+          .from("communities")
+          .update({
+            bot_status: nextStatus,
+            health_issues: issues,
+            last_health_check_at: nowIso,
+            bot_offline_since: offlineSince,
+          })
+          .eq("id", comm.id);
 
-      try {
-        await admin.from("bot_health_metrics").upsert(
-          {
-            community_id: comm.id,
-            workspace_id: comm.workspace_id,
-            platform: "discord",
-            bot_mode: comm.discord_bot_mode === "custom" ? "custom" : "official",
-            bot_name: client.user?.tag ?? comm.bot_username ?? null,
-            bot_application_id:
-              client.user?.id ?? comm.bot_application_id ?? null,
-            connection_status: hasPermMissing
-              ? "insufficient_permissions"
-              : "online",
-            gateway_latency_ms: Math.max(0, Math.round(client.ws.ping)),
-            permissions_ok: !hasPermMissing,
-            intents_ok: true,
-            conflict_detected: sessionSnap?.conflictDetected ?? false,
-            last_error_code: issues[0]?.code ?? null,
-            last_error_message: issues[0]?.message ?? null,
-            updated_at: nowIso,
-          },
-          { onConflict: "community_id" }
-        );
-      } catch {
-        // ignora antes da 0033
+        try {
+          await admin.from("bot_health_metrics").upsert(
+            {
+              community_id: comm.id,
+              workspace_id: comm.workspace_id,
+              platform: "discord",
+              bot_mode: comm.discord_bot_mode === "custom" ? "custom" : "official",
+              bot_name: client.user?.tag ?? comm.bot_username ?? null,
+              bot_application_id:
+                client.user?.id ?? comm.bot_application_id ?? null,
+              connection_status: hasPermMissing
+                ? "insufficient_permissions"
+                : "online",
+              gateway_latency_ms: Math.max(0, Math.round(client.ws.ping)),
+              permissions_ok: !hasPermMissing,
+              intents_ok: true,
+              conflict_detected: sessionSnap?.conflictDetected ?? false,
+              last_error_code: issues[0]?.code ?? null,
+              last_error_message: issues[0]?.message ?? null,
+              updated_at: nowIso,
+            },
+            { onConflict: "community_id" }
+          );
+        } catch {
+          // ignora antes da 0033
+        }
+        lastHealthDigestByCommunity.set(comm.id as string, { digest, updatedAtMs: now });
       }
 
       if (hasPermMissing) {
@@ -541,45 +594,56 @@ async function runPeriodicHealthAudit(
           const offlineSince = hasCritical
             ? comm.bot_offline_since ?? nowIso
             : null;
+          const tgNextStatus = !whJson.result?.url
+            ? "offline"
+            : hasCritical
+              ? "error"
+              : "online";
+          const tgDigest = `${tgNextStatus}|${meJson.result?.username ?? ""}|${computeIssuesDigest(tgIssues)}`;
+          const prevTg = lastHealthDigestByCommunity.get(comm.id as string);
+          const tgChanged = !prevTg || prevTg.digest !== tgDigest || comm.bot_status !== tgNextStatus;
+          const tgStale = !prevTg || now - prevTg.updatedAtMs >= WORKER_POLL_INTERVALS.healthAuditMs;
 
-          await admin
-            .from("communities")
-            .update({
-              bot_status: !whJson.result?.url
-                ? "offline"
-                : hasCritical
-                  ? "error"
-                  : "online",
-              bot_username: meJson.result?.username ?? null,
-              health_issues: tgIssues,
-              last_health_check_at: nowIso,
-              bot_offline_since: offlineSince,
-            })
-            .eq("id", comm.id);
+          if (tgChanged || tgStale) {
+            await admin
+              .from("communities")
+              .update({
+                bot_status: tgNextStatus,
+                bot_username: meJson.result?.username ?? null,
+                health_issues: tgIssues,
+                last_health_check_at: nowIso,
+                bot_offline_since: offlineSince,
+              })
+              .eq("id", comm.id);
 
-          try {
-            await admin.from("bot_health_metrics").upsert(
-              {
-                community_id: comm.id,
-                workspace_id: comm.workspace_id,
-                platform: "telegram",
-                bot_mode: "custom",
-                bot_name: meJson.result?.username ?? comm.bot_username ?? null,
-                connection_status: !whJson.result?.url
-                  ? "offline"
-                  : hasCritical
-                    ? "insufficient_permissions"
-                    : "online",
-                permissions_ok: !hasCritical,
-                intents_ok: meJson.result?.can_read_all_group_messages !== false,
-                last_error_code: tgIssues[0]?.code ?? null,
-                last_error_message: tgIssues[0]?.message ?? null,
-                updated_at: nowIso,
-              },
-              { onConflict: "community_id" }
-            );
-          } catch {
-            // ignora antes da 0033
+            try {
+              await admin.from("bot_health_metrics").upsert(
+                {
+                  community_id: comm.id,
+                  workspace_id: comm.workspace_id,
+                  platform: "telegram",
+                  bot_mode: "custom",
+                  bot_name: meJson.result?.username ?? comm.bot_username ?? null,
+                  connection_status: !whJson.result?.url
+                    ? "offline"
+                    : hasCritical
+                      ? "insufficient_permissions"
+                      : "online",
+                  permissions_ok: !hasCritical,
+                  intents_ok: meJson.result?.can_read_all_group_messages !== false,
+                  last_error_code: tgIssues[0]?.code ?? null,
+                  last_error_message: tgIssues[0]?.message ?? null,
+                  updated_at: nowIso,
+                },
+                { onConflict: "community_id" }
+              );
+            } catch {
+              // ignora antes da 0033
+            }
+            lastHealthDigestByCommunity.set(comm.id as string, {
+              digest: tgDigest,
+              updatedAtMs: now,
+            });
           }
 
           if (offlineSince && now - new Date(offlineSince).getTime() >= 10 * 60 * 1000) {
@@ -658,26 +722,37 @@ async function runPeriodicHealthAudit(
 
 export function startWorkerHealthMonitor(
   admin: SupabaseClient,
-  pool: ManagedDiscordBotPool
+  pool: ManagedDiscordBotPool,
+  runtimeState?: WorkerRuntimeState
 ) {
-  void writeHeartbeat(admin, pool);
-  void runPeriodicHealthAudit(admin, pool);
+  void writeHeartbeat(admin, pool, true);
+  if (!runtimeState || runtimeState.activeTotalCommunities > 0) {
+    void runPeriodicHealthAudit(admin, pool, runtimeState);
+  }
 
-  // Heartbeat adaptativo em intervalo enxuto (120s)
+  // Checagem local em 60s; só escreve no Supabase se estado operacional mudou ou após heartbeatDbMaxAgeMs (15m)
   const hbTimer = setInterval(() => {
-    void writeHeartbeat(admin, pool);
-  }, WORKER_POLL_INTERVALS.heartbeatMs);
+    void writeHeartbeat(admin, pool, false);
+  }, WORKER_POLL_INTERVALS.heartbeatLocalFileMs);
   hbTimer.unref?.();
 
-  // Auditoria de saúde a cada 15 minutos
-  const auditTimer = setInterval(() => {
-    void runPeriodicHealthAudit(admin, pool);
-  }, WORKER_POLL_INTERVALS.healthAuditMs);
-  auditTimer.unref?.();
+  // Auditoria periódica adaptativa com jitter (suspensa automaticamente se 0 comunidades)
+  const scheduleNextAudit = () => {
+    const delayMs = computeJitteredDelayMs(
+      WORKER_POLL_INTERVALS.healthAuditMs,
+      0.1
+    );
+    const auditTimer = setTimeout(async () => {
+      await runPeriodicHealthAudit(admin, pool, runtimeState).catch(() => {});
+      scheduleNextAudit();
+    }, delayMs);
+    auditTimer.unref?.();
+  };
+  scheduleNextAudit();
 
   logWorker(
     "info",
     "Worker",
-    `Monitor multi-bot de heartbeat (${WORKER_POLL_INTERVALS.heartbeatMs / 1000}s) e saúde (${WORKER_POLL_INTERVALS.healthAuditMs / 60_000}m) ativo.`
+    `Monitor multi-bot de heartbeat diferencial (${WORKER_POLL_INTERVALS.heartbeatDbMaxAgeMs / 60_000}m máx) e saúde (${WORKER_POLL_INTERVALS.healthAuditMs / 60_000}m) ativo.`
   );
 }

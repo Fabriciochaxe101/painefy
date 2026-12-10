@@ -2,6 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption.js";
 import { decryptWorkerSecret } from "./crypto.js";
 import { emitEvent } from "./events.js";
+import {
+  computeJitteredDelayMs,
+  type WorkerRuntimeState,
+} from "./runtime-state.js";
 import { reportWorkerError } from "./sentry.js";
 
 interface TelegramOutboxRow {
@@ -327,19 +331,36 @@ async function flushTelegramOutbox(admin: SupabaseClient): Promise<boolean> {
   return rows.length > 0;
 }
 
-export function startTelegramOutboxProcessor(admin: SupabaseClient): void {
-  const scheduleNext = async () => {
-    const hadWork = await flushTelegramOutbox(admin);
-    const delayMs = computeAdaptivePollDelayMs(
+export async function notifyTelegramOutboxPending(
+  admin: SupabaseClient
+): Promise<void> {
+  await flushTelegramOutbox(admin);
+}
+
+export function startTelegramOutboxProcessor(
+  admin: SupabaseClient,
+  runtimeState?: WorkerRuntimeState
+): void {
+  const scheduleNext = async (runNow = false) => {
+    const realtimeDegraded = runtimeState ? runtimeState.realtime.isDegraded() : false;
+    const hasTelegram = !runtimeState || runtimeState.activeTelegramCommunities > 0;
+    const hadWork =
+      runNow && (hasTelegram || realtimeDegraded)
+        ? await flushTelegramOutbox(admin)
+        : false;
+    const baseDelay = computeAdaptivePollDelayMs(
       hadWork,
       WORKER_POLL_INTERVALS.telegramOutboxActiveMs,
-      WORKER_POLL_INTERVALS.telegramOutboxIdleMs
+      WORKER_POLL_INTERVALS.telegramOutboxIdleMs,
+      realtimeDegraded,
+      WORKER_POLL_INTERVALS.telegramOutboxRecoveringMs
     );
+    const delayMs = computeJitteredDelayMs(baseDelay, 0.1);
     const timer = setTimeout(() => {
-      void scheduleNext();
+      void scheduleNext(true);
     }, delayMs);
     timer.unref?.();
   };
 
-  void scheduleNext();
+  void scheduleNext(true);
 }

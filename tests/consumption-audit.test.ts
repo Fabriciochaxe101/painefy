@@ -208,7 +208,7 @@ test("Middleware evita getUser quando não há cookie Supabase e InboxClient usa
     path.join(process.cwd(), "components/inbox/InboxClient.tsx"),
     "utf8"
   );
-  assert.match(inboxSrc, /realtimeSubscribed\s*\?\s*45_000\s*:\s*3_500/);
+  assert.match(inboxSrc, /realtimeSubscribed\s*\?\s*120_000\s*:\s*3_500/);
 
   const commandsSrc = fs.readFileSync(
     path.join(process.cwd(), "worker/src/commands.ts"),

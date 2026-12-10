@@ -954,7 +954,7 @@ export function InboxClient({
 
   // Ciclo adaptativo + retomada ao voltar para a aba, focar janela ou reconectar
   useEffect(() => {
-    const intervalMs = realtimeSubscribed ? 45_000 : 3_500;
+    const intervalMs = realtimeSubscribed ? 120_000 : 3_500;
     if (openChannelIdsKey.length === 0) {
       void syncNow();
     }

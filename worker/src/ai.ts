@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Message } from "discord.js";
+import { workerCaches } from "./cache.js";
 import { emitEvent } from "./events.js";
 import { formatDiscordError } from "./errors.js";
 import type { CommunityTaskQueue } from "./queue.js";
@@ -34,76 +35,79 @@ async function canRunWorkspaceAi(
     monthly_limit_calls?: number;
   } | null;
 }> {
-  const queries: [
-    PromiseLike<{ data: Record<string, unknown> | null }>,
-    PromiseLike<{ data: Record<string, unknown> | null }>,
-    PromiseLike<{ data: Record<string, unknown> | null }>,
-    PromiseLike<{ data: Record<string, unknown> | null }> | null
-  ] = [
-    admin
-      .from("ai_connections")
-      .select("encrypted_api_key, enabled, last_test_ok")
-      .eq("workspace_id", workspaceId)
-      .maybeSingle(),
-    admin
-      .from("ai_settings")
-      .select(
-        "summary_enabled, spam_check_enabled, faq_enabled, faq_channel_id, monthly_limit_calls"
-      )
-      .eq("workspace_id", workspaceId)
-      .maybeSingle(),
-    admin
-      .from("ai_usage")
-      .select("calls_count")
-      .eq("workspace_id", workspaceId)
-      .eq("month_key", getMonthKey())
-      .maybeSingle(),
-    communityId
-      ? admin
-          .from("communities")
-          .select("ai_enabled")
-          .eq("id", communityId)
-          .maybeSingle()
-      : null,
-  ];
+  const cacheKey = `${workspaceId}:${communityId ?? "*"}`;
+  return workerCaches.aiPrecheck.getOrLoad(cacheKey, async () => {
+    const queries: [
+      PromiseLike<{ data: Record<string, unknown> | null }>,
+      PromiseLike<{ data: Record<string, unknown> | null }>,
+      PromiseLike<{ data: Record<string, unknown> | null }>,
+      PromiseLike<{ data: Record<string, unknown> | null }> | null
+    ] = [
+      admin
+        .from("ai_connections")
+        .select("encrypted_api_key, enabled, last_test_ok")
+        .eq("workspace_id", workspaceId)
+        .maybeSingle(),
+      admin
+        .from("ai_settings")
+        .select(
+          "summary_enabled, spam_check_enabled, faq_enabled, faq_channel_id, monthly_limit_calls"
+        )
+        .eq("workspace_id", workspaceId)
+        .maybeSingle(),
+      admin
+        .from("ai_usage")
+        .select("calls_count")
+        .eq("workspace_id", workspaceId)
+        .eq("month_key", getMonthKey())
+        .maybeSingle(),
+      communityId
+        ? admin
+            .from("communities")
+            .select("ai_enabled")
+            .eq("id", communityId)
+            .maybeSingle()
+        : null,
+    ];
 
-  const [connRes, settingsRes, usageRes, commRes] = await Promise.all([
-    queries[0],
-    queries[1],
-    queries[2],
-    queries[3],
-  ]);
+    const [connRes, settingsRes, usageRes, commRes] = await Promise.all([
+      queries[0],
+      queries[1],
+      queries[2],
+      queries[3],
+    ]);
 
-  if (communityId && !commRes?.data?.ai_enabled) {
-    return { ready: false, settings: null };
-  }
+    if (communityId && !commRes?.data?.ai_enabled) {
+      return { ready: false, settings: null };
+    }
 
-  const conn = connRes.data;
-  if (
-    !conn?.encrypted_api_key ||
-    conn.enabled === false ||
-    conn.last_test_ok === false
-  ) {
-    return { ready: false, settings: null };
-  }
+    const conn = connRes.data;
+    if (
+      !conn?.encrypted_api_key ||
+      conn.enabled === false ||
+      conn.last_test_ok === false
+    ) {
+      return { ready: false, settings: null };
+    }
 
-  const settings = settingsRes.data as {
-    summary_enabled?: boolean;
-    spam_check_enabled?: boolean;
-    faq_enabled?: boolean;
-    faq_channel_id?: string | null;
-    monthly_limit_calls?: number;
-  } | null;
+    const settings = settingsRes.data as {
+      summary_enabled?: boolean;
+      spam_check_enabled?: boolean;
+      faq_enabled?: boolean;
+      faq_channel_id?: string | null;
+      monthly_limit_calls?: number;
+    } | null;
 
-  if (!settings) return { ready: false, settings: null };
+    if (!settings) return { ready: false, settings: null };
 
-  const limit = Number(settings.monthly_limit_calls ?? 500);
-  const calls = Number(usageRes.data?.calls_count ?? 0);
-  if (calls >= limit) {
-    return { ready: false, settings: null };
-  }
+    const limit = Number(settings.monthly_limit_calls ?? 500);
+    const calls = Number(usageRes.data?.calls_count ?? 0);
+    if (calls >= limit) {
+      return { ready: false, settings: null };
+    }
 
-  return { ready: true, settings };
+    return { ready: true, settings };
+  });
 }
 
 /**

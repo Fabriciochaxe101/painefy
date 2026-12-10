@@ -8,18 +8,96 @@ import {
 } from "discord.js";
 import { analyzeDiscordMessageWithAi } from "./ai.js";
 import { createDiscordTicketForUser } from "./automations.js";
+import { BoundedBatchProcessor } from "./batcher.js";
+import { workerCaches } from "./cache.js";
 import {
   buildDiscordCommandReplyPayload,
   checkDiscordCommandAccess,
   getEnabledDiscordCommands,
   matchCommandTrigger,
 } from "./commands.js";
+import { WORKER_POLL_INTERVALS } from "./consumption.js";
 import { formatDiscordError } from "./errors.js";
 import { emitEvent } from "./events.js";
 import { maybeHandleDiscordKeywordFlow } from "./flows.js";
 import { logWorker } from "./logger.js";
 import { normalizeMessageAuthor, upsertDiscordIdentity } from "./members.js";
 import type { CommunityTaskQueue } from "./queue.js";
+import {
+  buildWorkerEventPayload,
+  createNormalizedWorkerEvent,
+} from "./shared-events.js";
+
+const lastEventBatchers = new WeakMap<
+  SupabaseClient,
+  BoundedBatchProcessor<string>
+>();
+
+function getLastEventBatcher(
+  admin: SupabaseClient
+): BoundedBatchProcessor<string> {
+  let batcher = lastEventBatchers.get(admin);
+  if (!batcher) {
+    batcher = new BoundedBatchProcessor<string>({
+      name: "worker:last-event-at",
+      maxBatchSize: 25,
+      maxWaitMs: WORKER_POLL_INTERVALS.lastEventFlushMs,
+      maxBufferedKeys: 500,
+      maxRetries: 2,
+      merge: (_prev, next) => next,
+      onFlush: async (items) => {
+        await Promise.all(
+          items.map(({ key, value }) =>
+            admin
+              .from("communities")
+              .update({
+                last_event_at: value,
+                bot_status: "online",
+                bot_offline_since: null,
+              })
+              .eq("id", key)
+          )
+        );
+      },
+    });
+    lastEventBatchers.set(admin, batcher);
+  }
+  return batcher;
+}
+
+export async function flushCommunityLastEvents(
+  admin: SupabaseClient
+): Promise<void> {
+  const batcher = lastEventBatchers.get(admin);
+  if (batcher) {
+    await batcher.shutdownFlush();
+  }
+}
+
+async function resolveDiscordCommunityCached(
+  admin: SupabaseClient,
+  guildExternalId: string
+) {
+  return workerCaches.communitiesByGuild.getOrLoad(
+    `discord:${guildExternalId}`,
+    async () => {
+      const { data } = await admin
+        .from("communities")
+        .select("id, workspace_id, platform, external_id, ai_enabled")
+        .eq("platform", "discord")
+        .eq("external_id", guildExternalId)
+        .maybeSingle();
+      if (!data) return null;
+      return {
+        id: data.id as string,
+        workspace_id: data.workspace_id as string,
+        platform: "discord" as const,
+        external_id: data.external_id as string,
+        ai_enabled: Boolean(data.ai_enabled),
+      };
+    }
+  );
+}
 
 function extractEmbeds(message: Message) {
   return message.embeds.slice(0, 5).map((e) => ({
@@ -107,12 +185,7 @@ export async function handleDiscordMessageCreate(
 
   const isExternalBot = Boolean(message.author.bot || message.webhookId);
 
-  const { data: community } = await admin
-    .from("communities")
-    .select("id, workspace_id")
-    .eq("platform", "discord")
-    .eq("external_id", message.guild.id)
-    .maybeSingle();
+  const community = await resolveDiscordCommunityCached(admin, message.guild.id);
 
   if (!community) {
     logWorker(
@@ -126,27 +199,20 @@ export async function handleDiscordMessageCreate(
   }
 
   const chMeta = resolveChannelMeta(message);
+  const channelCacheKey = `${community.id}:${message.channelId}`;
+  const cachedChannel = workerCaches.channels.get(channelCacheKey);
+  let channelId = cachedChannel?.id ?? null;
 
-  let { data: channel, error: chError } = await admin
-    .from("channels")
-    .upsert(
-      {
-        community_id: community.id,
-        external_id: message.channelId,
-        parent_id: chMeta.parentExternalId,
-        parent_external_id: chMeta.parentExternalId,
-        category_name: chMeta.categoryName,
-        position: chMeta.position,
-        name: chMeta.name,
-        type: chMeta.type,
-      },
-      { onConflict: "community_id,external_id" }
-    )
-    .select("id")
-    .single();
+  const channelMetaChanged =
+    !cachedChannel ||
+    cachedChannel.name !== chMeta.name ||
+    cachedChannel.type !== chMeta.type ||
+    cachedChannel.parentExternalId !== chMeta.parentExternalId ||
+    cachedChannel.categoryName !== chMeta.categoryName ||
+    cachedChannel.position !== chMeta.position;
 
-  if (chError && /category_name|position/i.test(chError.message)) {
-    const fallback = await admin
+  if (!channelId || channelMetaChanged) {
+    let { data: channel, error: chError } = await admin
       .from("channels")
       .upsert(
         {
@@ -154,6 +220,8 @@ export async function handleDiscordMessageCreate(
           external_id: message.channelId,
           parent_id: chMeta.parentExternalId,
           parent_external_id: chMeta.parentExternalId,
+          category_name: chMeta.categoryName,
+          position: chMeta.position,
           name: chMeta.name,
           type: chMeta.type,
         },
@@ -161,14 +229,52 @@ export async function handleDiscordMessageCreate(
       )
       .select("id")
       .single();
-    channel = fallback.data;
-    chError = fallback.error;
+
+    if (chError && /category_name|position/i.test(chError.message)) {
+      const fallback = await admin
+        .from("channels")
+        .upsert(
+          {
+            community_id: community.id,
+            external_id: message.channelId,
+            parent_id: chMeta.parentExternalId,
+            parent_external_id: chMeta.parentExternalId,
+            name: chMeta.name,
+            type: chMeta.type,
+          },
+          { onConflict: "community_id,external_id" }
+        )
+        .select("id")
+        .single();
+      channel = fallback.data;
+      chError = fallback.error;
+    }
+
+    if (chError || !channel) {
+      logWorker(
+        "error",
+        "Discord Ingest",
+        `Erro ao salvar canal: ${chError?.message ?? "desconhecido"}`,
+        { communityId: community.id },
+        `ch_err_${community.id}`
+      );
+      return;
+    }
+
+    channelId = channel.id as string;
+    workerCaches.channels.set(channelCacheKey, {
+      id: channelId,
+      communityId: community.id,
+      externalId: message.channelId,
+      name: chMeta.name,
+      type: chMeta.type,
+      parentExternalId: chMeta.parentExternalId,
+      categoryName: chMeta.categoryName,
+      position: chMeta.position,
+    });
   }
 
-  if (chError || !channel) {
-    console.error("[Discord Ingest] Erro ao salvar canal:", chError?.message);
-    return;
-  }
+  const channel = { id: channelId };
 
   const createdAt = message.createdAt.toISOString();
   const identityId = await upsertDiscordIdentity(
@@ -232,29 +338,38 @@ export async function handleDiscordMessageCreate(
     return;
   }
 
-  await admin
-    .from("communities")
-    .update({
-      last_event_at: new Date().toISOString(),
-      bot_status: "online",
-      bot_offline_since: null,
-    })
-    .eq("id", community.id);
+  getLastEventBatcher(admin).enqueue(community.id, new Date().toISOString());
+
+  const inboundEvent = createNormalizedWorkerEvent({
+    platform: "discord",
+    workspaceId: community.workspace_id,
+    communityId: community.id,
+    type: "message.created",
+    actor: {
+      externalUserId: message.author.id,
+      identityId,
+      username: message.author.username,
+      displayName: message.member?.displayName ?? message.author.globalName ?? message.author.username,
+      isBot: isExternalBot,
+    },
+    channel: {
+      channelId: channel.id,
+      externalChannelId: message.channelId,
+      threadExternalId: chMeta.threadExternalId,
+    },
+    message: {
+      messageId: savedMsg.id,
+      externalMessageId: message.id,
+      content,
+      direction: "in",
+    },
+  });
 
   await emitEvent(admin, {
     workspaceId: community.workspace_id,
     communityId: community.id,
     type: "message.created",
-    payload: {
-      message_id: savedMsg.id,
-      channel_id: channel.id,
-      identity_id: identityId,
-      platform: "discord",
-      direction: "in",
-      content,
-      external_message_id: message.id,
-      external_user_id: message.author.id,
-    },
+    payload: buildWorkerEventPayload(inboundEvent),
   });
 
   // Nunca dispara comandos, tickets ou IA em mensagens de bots/webhooks (evita loops)
@@ -348,16 +463,9 @@ export async function handleDiscordMessageCreate(
       .select("id")
       .single();
 
-    await admin
-    .from("communities")
-    .update({
-      last_event_at: new Date().toISOString(),
-      bot_status: "online",
-      bot_offline_since: null,
-    })
-    .eq("id", community.id);
+    getLastEventBatcher(admin).enqueue(community.id, new Date().toISOString());
 
-  await emitEvent(admin, {
+    await emitEvent(admin, {
       workspaceId: community.workspace_id,
       communityId: community.id,
       type: "command.used",
@@ -370,27 +478,30 @@ export async function handleDiscordMessageCreate(
       },
     });
 
-    await admin
-    .from("communities")
-    .update({
-      last_event_at: new Date().toISOString(),
-      bot_status: "online",
-      bot_offline_since: null,
-    })
-    .eq("id", community.id);
-
-  await emitEvent(admin, {
+    await emitEvent(admin, {
       workspaceId: community.workspace_id,
       communityId: community.id,
       type: "message.created",
-      payload: {
-        message_id: replySaved?.id ?? null,
-        channel_id: channel.id,
-        platform: "discord",
-        direction: "out",
-        content: matched.response_text,
-        external_message_id: sent.id,
-      },
+      payload: buildWorkerEventPayload(
+        createNormalizedWorkerEvent({
+          platform: "discord",
+          workspaceId: community.workspace_id,
+          communityId: community.id,
+          type: "message.created",
+          actor: { isBot: true },
+          channel: {
+            channelId: channel.id,
+            externalChannelId: message.channelId,
+            threadExternalId: chMeta.threadExternalId,
+          },
+          message: {
+            messageId: replySaved?.id ?? null,
+            externalMessageId: sent.id,
+            content: matched.response_text,
+            direction: "out",
+          },
+        })
+      ),
     });
   } catch (err) {
     console.error(
@@ -415,13 +526,7 @@ export async function handleDiscordMessageUpdate(
   if (!resolved.guild) return;
   if (resolved.author?.id === resolved.client.user?.id) return;
 
-  const { data: community } = await admin
-    .from("communities")
-    .select("id, workspace_id")
-    .eq("platform", "discord")
-    .eq("external_id", resolved.guild.id)
-    .maybeSingle();
-
+  const community = await resolveDiscordCommunityCached(admin, resolved.guild.id);
   if (!community) return;
 
   const attachments = Array.from(resolved.attachments.values()).map((att) => ({
@@ -473,13 +578,7 @@ export async function handleDiscordMessageBulkDelete(
   const first = messages.first();
   if (!first?.guild) return;
 
-  const { data: community } = await admin
-    .from("communities")
-    .select("id, workspace_id")
-    .eq("platform", "discord")
-    .eq("external_id", first.guild.id)
-    .maybeSingle();
-
+  const community = await resolveDiscordCommunityCached(admin, first.guild.id);
   if (!community) return;
 
   const extIds = Array.from(messages.keys());
