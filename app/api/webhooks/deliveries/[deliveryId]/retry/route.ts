@@ -5,6 +5,7 @@ import {
   getActiveWorkspaceContext,
   verifyWorkspaceRole,
 } from "@/lib/workspaces/server";
+import { enqueueWebhookDeliveryViaCloudflare } from "@/lib/queues/cloudflare-client";
 
 const paramsSchema = z.object({ deliveryId: z.string().uuid() });
 
@@ -31,7 +32,7 @@ export async function POST(
   const admin = createAdminClient();
   const { data: delivery } = await admin
     .from("webhook_deliveries")
-    .select("id, webhook_endpoints!inner(workspace_id)")
+    .select("id, endpoint_id, event_id, webhook_endpoints!inner(workspace_id)")
     .eq("id", parsed.data.deliveryId)
     .eq("webhook_endpoints.workspace_id", ctx.workspace.id)
     .maybeSingle();
@@ -59,6 +60,17 @@ export async function POST(
       { status: 500 }
     );
   }
+
+  // Se Cloudflare Queues estiver habilitado por feature flag, publica reenvio imediatamente
+  // (se desabilitado ou indisponível, o registro `pending` segue protegido pela reconciliação)
+  await enqueueWebhookDeliveryViaCloudflare({
+    workspaceId: ctx.workspace.id,
+    communityId: null,
+    deliveryId: delivery.id,
+    endpointId: delivery.endpoint_id,
+    eventId: delivery.event_id,
+    attempt: 0,
+  }).catch(() => {});
 
   return NextResponse.json({ ok: true });
 }

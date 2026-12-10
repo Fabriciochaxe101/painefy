@@ -1,0 +1,131 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "painefy-queues-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "ENVIRONMENT": "development",
+    "MAX_PAYLOAD_BYTES": "16384",
+    "RATE_LIMIT_PER_MIN": "300",
+    "WEBHOOK_MAX_CONCURRENCY": "4",
+    "WEBHOOK_DEST_RATE_PER_MIN": "60",
+    "PAINEFY_APP_BASE_URL": "http://localhost:3000"
+  },
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_DELIVERIES_QUEUE",
+        "queue": "painefy-webhook-deliveries-dev"
+      },
+      {
+        "binding": "BACKGROUND_JOBS_QUEUE",
+        "queue": "painefy-background-jobs-dev"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "painefy-webhook-deliveries-dev",
+        "max_batch_size": 10,
+        "max_batch_timeout": 2,
+        "max_retries": 5,
+        "max_concurrency": 4,
+        "dead_letter_queue": "painefy-webhook-deliveries-dev-dlq"
+      },
+      {
+        "queue": "painefy-background-jobs-dev",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "max_concurrency": 2,
+        "dead_letter_queue": "painefy-background-jobs-dev-dlq"
+      }
+    ]
+  },
+  "env": {
+    "staging": {
+      "name": "painefy-queues-worker-staging",
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "MAX_PAYLOAD_BYTES": "16384",
+        "RATE_LIMIT_PER_MIN": "600",
+        "WEBHOOK_MAX_CONCURRENCY": "4",
+        "WEBHOOK_DEST_RATE_PER_MIN": "60",
+        "PAINEFY_APP_BASE_URL": "https://staging.painefy.vercel.app"
+      },
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_DELIVERIES_QUEUE",
+            "queue": "painefy-webhook-deliveries-staging"
+          },
+          {
+            "binding": "BACKGROUND_JOBS_QUEUE",
+            "queue": "painefy-background-jobs-staging"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "painefy-webhook-deliveries-staging",
+            "max_batch_size": 10,
+            "max_batch_timeout": 2,
+            "max_retries": 5,
+            "max_concurrency": 4,
+            "dead_letter_queue": "painefy-webhook-deliveries-staging-dlq"
+          },
+          {
+            "queue": "painefy-background-jobs-staging",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 5,
+            "max_concurrency": 2,
+            "dead_letter_queue": "painefy-background-jobs-staging-dlq"
+          }
+        ]
+      }
+    },
+    "production": {
+      "name": "painefy-queues-worker-prod",
+      "vars": {
+        "ENVIRONMENT": "production",
+        "MAX_PAYLOAD_BYTES": "16384",
+        "RATE_LIMIT_PER_MIN": "1200",
+        "WEBHOOK_MAX_CONCURRENCY": "8",
+        "WEBHOOK_DEST_RATE_PER_MIN": "120",
+        "PAINEFY_APP_BASE_URL": "https://painefy.vercel.app"
+      },
+      "queues": {
+        "producers": [
+          {
+            "binding": "WEBHOOK_DELIVERIES_QUEUE",
+            "queue": "painefy-webhook-deliveries"
+          },
+          {
+            "binding": "BACKGROUND_JOBS_QUEUE",
+            "queue": "painefy-background-jobs"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "painefy-webhook-deliveries",
+            "max_batch_size": 20,
+            "max_batch_timeout": 2,
+            "max_retries": 5,
+            "max_concurrency": 8,
+            "dead_letter_queue": "painefy-webhook-deliveries-dlq"
+          },
+          {
+            "queue": "painefy-background-jobs",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 5,
+            "max_concurrency": 4,
+            "dead_letter_queue": "painefy-background-jobs-dlq"
+          }
+        ]
+      }
+    }
+  }
+}

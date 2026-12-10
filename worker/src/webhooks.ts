@@ -4,6 +4,11 @@ import { computeAdaptivePollDelayMs, WORKER_POLL_INTERVALS } from "./consumption
 import { decryptWorkerSecret } from "./crypto.js";
 import { logWorker, shouldEmitRealtimeStatusLog } from "./logger.js";
 import {
+  isWorkerWebhookQueueEnabled,
+  publishWorkerJobToCloudflare,
+  WORKER_QUEUE_SCHEMA_VERSION,
+} from "./queue-bridge.js";
+import {
   computeJitteredDelayMs,
   type WorkerRuntimeState,
 } from "./runtime-state.js";
@@ -108,11 +113,43 @@ export async function enqueueDeliveriesForEvent(
 
   if (!created || created.length === 0) return;
 
+  const useCloudflareQueue = isWorkerWebhookQueueEnabled();
+
   for (const delivery of created as DeliveryRow[]) {
     const ep = matching.find((m) => m.id === delivery.endpoint_id);
-    if (ep) {
-      void deliverWebhook(admin, delivery, ep, event);
+    if (!ep) continue;
+
+    if (useCloudflareQueue) {
+      // Transactional outbox: a linha `pending` já está persistida no banco.
+      // Se Cloudflare aceitar, evita processamento duplo no Node.js; se falhar, faz fallback local seguro.
+      const pub = await publishWorkerJobToCloudflare({
+        schemaVersion: WORKER_QUEUE_SCHEMA_VERSION,
+        eventId: event.id,
+        jobId: delivery.id,
+        jobType: "webhook.delivery",
+        workspaceId: event.workspace_id,
+        communityId: event.community_id,
+        createdAt: event.created_at,
+        attempt: delivery.attempts ?? 0,
+        payloadRef: {
+          deliveryId: delivery.id,
+          endpointId: ep.id,
+          eventId: event.id,
+        },
+      });
+      if (pub.published) {
+        continue;
+      }
+      logWorker(
+        "warn",
+        "Worker Webhooks",
+        `Fallback local ativado: publicação Cloudflare indisponível (${pub.reason ?? "desconhecido"})`,
+        { deliveryId: delivery.id },
+        "cf_webhook_publish_fallback"
+      );
     }
+
+    void deliverWebhook(admin, delivery, ep, event);
   }
 }
 
@@ -343,6 +380,8 @@ async function scanPendingDeliveriesAndRecentEvents(
       .order("next_attempt_at", { ascending: true })
       .limit(25);
 
+    const useCloudflareQueue = isWorkerWebhookQueueEnabled();
+
     for (const row of dueDeliveries ?? []) {
       const epRaw = row.webhook_endpoints as unknown as
         | EndpointRow
@@ -354,6 +393,29 @@ async function scanPendingDeliveriesAndRecentEvents(
       if (!ep || !ev) continue;
 
       hadWork = true;
+
+      if (useCloudflareQueue) {
+        // Reconciliação econômica: reencaminha entregas persistidas pendentes que não chegaram à fila
+        const pub = await publishWorkerJobToCloudflare({
+          schemaVersion: WORKER_QUEUE_SCHEMA_VERSION,
+          eventId: ev.id,
+          jobId: row.id,
+          jobType: "webhook.delivery",
+          workspaceId: ev.workspace_id,
+          communityId: ev.community_id,
+          createdAt: ev.created_at,
+          attempt: row.attempts ?? 0,
+          payloadRef: {
+            deliveryId: row.id,
+            endpointId: ep.id,
+            eventId: ev.id,
+          },
+        });
+        if (pub.published) {
+          continue;
+        }
+      }
+
       await deliverWebhook(
         admin,
         {
